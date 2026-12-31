@@ -24,7 +24,7 @@ async function bootstrapDatabaseIfNeeded() {
   });
 
   try {
-    const { rows } = await pool.query<{ count: string }>(
+    const { rows } = await pool.query(
       `SELECT COUNT(*)::text AS count FROM public.product_categories`
     );
     if (Number(rows[0]?.count ?? 0) === 0) {
