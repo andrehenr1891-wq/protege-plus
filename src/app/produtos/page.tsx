@@ -44,19 +44,17 @@ export default async function ProdutosPage({
   if (dbReady) {
     try {
       const res = await withPublicContext(async (client) => {
-        const [catRes, prodRes] = await Promise.all([
-          client.query<(typeof categories)[number]>(
-            `SELECT id, slug, name, segment, short_description, requires_susep_broker
-             FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-          ),
-          client.query<(typeof products)[number]>(
-            `SELECT pr.id, pc.slug AS category_slug, pr.name, pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
-             FROM public.products pr
-             JOIN public.product_categories pc ON pc.id = pr.category_id
-             JOIN public.partners pt ON pt.id = pr.partner_id
-             WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
-          ),
-        ]);
+        const catRes = await client.query<(typeof categories)[number]>(
+          `SELECT id, slug, name, segment, short_description, requires_susep_broker
+           FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+        );
+        const prodRes = await client.query<(typeof products)[number]>(
+          `SELECT pr.id, pc.slug AS category_slug, pr.name, pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
+           FROM public.products pr
+           JOIN public.product_categories pc ON pc.id = pr.category_id
+           JOIN public.partners pt ON pt.id = pr.partner_id
+           WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
+        );
         return { categories: catRes.rows, products: prodRes.rows };
       });
       categories = res.categories;

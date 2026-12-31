@@ -46,21 +46,19 @@ export default async function HomePage() {
   if (dbReady) {
     try {
       const res = await withPublicContext(async (client) => {
-        const [catRes, ptRes, postRes, propRes] = await Promise.all([
-          client.query<(typeof categories)[number]>(
-            `SELECT id, slug, name, segment, short_description, requires_susep_broker
-             FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-          ),
-          client.query<{ count: string }>(
-            `SELECT COUNT(*)::text AS count FROM public.partners WHERE approval_status = 'approved' AND active = TRUE`
-          ),
-          client.query<(typeof posts)[number]>(
-            `SELECT slug, title, category_tag, read_time_minutes, excerpt FROM public.blog_posts WHERE published = TRUE ORDER BY published_at DESC LIMIT 3`
-          ),
-          client.query<{ count: string }>(
-            `SELECT COUNT(*)::text AS count FROM public.proposals WHERE status = 'sent'`
-          ),
-        ]);
+        const catRes = await client.query<(typeof categories)[number]>(
+          `SELECT id, slug, name, segment, short_description, requires_susep_broker
+           FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+        );
+        const ptRes = await client.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM public.partners WHERE approval_status = 'approved' AND active = TRUE`
+        );
+        const postRes = await client.query<(typeof posts)[number]>(
+          `SELECT slug, title, category_tag, read_time_minutes, excerpt FROM public.blog_posts WHERE published = TRUE ORDER BY published_at DESC LIMIT 3`
+        );
+        const propRes = await client.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM public.proposals WHERE status = 'sent'`
+        );
         return {
           categories: catRes.rows,
           partnersCount: Number(ptRes.rows[0]?.count ?? 0),

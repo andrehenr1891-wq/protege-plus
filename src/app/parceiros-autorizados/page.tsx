@@ -43,17 +43,15 @@ export default async function ParceirosAutorizadosPage() {
   if (dbReady) {
     try {
       const res = await withPublicContext(async (client) => {
-        const [p, i, a] = await Promise.all([
-          client.query<(typeof partners)[number]>(
-            `SELECT * FROM public.partners WHERE approval_status = 'approved' AND active = TRUE ORDER BY partner_type, name`
-          ),
-          client.query<(typeof insurers)[number]>(
-            `SELECT partner_id, susep_registration_code, authorized_lines, assistance_phone FROM public.insurers WHERE active = TRUE`
-          ),
-          client.query<(typeof admins)[number]>(
-            `SELECT partner_id, bcb_authorization_code, default_adjustment_index, bid_rules_summary FROM public.consortium_administrators WHERE active = TRUE`
-          ),
-        ]);
+        const p = await client.query<(typeof partners)[number]>(
+          `SELECT * FROM public.partners WHERE approval_status = 'approved' AND active = TRUE ORDER BY partner_type, name`
+        );
+        const i = await client.query<(typeof insurers)[number]>(
+          `SELECT partner_id, susep_registration_code, authorized_lines, assistance_phone FROM public.insurers WHERE active = TRUE`
+        );
+        const a = await client.query<(typeof admins)[number]>(
+          `SELECT partner_id, bcb_authorization_code, default_adjustment_index, bid_rules_summary FROM public.consortium_administrators WHERE active = TRUE`
+        );
         return { partners: p.rows, insurers: i.rows, admins: a.rows };
       });
       partners = res.partners;

@@ -428,9 +428,9 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
           <button
             type="button"
             onClick={loadAll}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold w-fit"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold w-fit whitespace-nowrap shrink-0"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Atualizar Dados
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" /> Atualizar Dados
           </button>
         </div>
 
@@ -442,9 +442,9 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
             onChange={(e) => setDemoFilter(e.target.value as 'all' | 'real' | 'demo')}
             className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
           >
-            <option value="all">Escopo: Todos (Real + Referência)</option>
+            <option value="all">Todos (Real + Demo)</option>
             <option value="real">Somente Operação Real</option>
-            <option value="demo">Somente Dados de Homologação</option>
+            <option value="demo">Somente Homologação</option>
           </select>
           <select
             aria-label="Filtro período"
@@ -500,7 +500,7 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
           { key: 'parcerias', label: `Central de Parcerias (${overview?.partners?.length ?? 0})`, icon: Building2 },
           { key: 'comissoes', label: 'Vendas, Comissões & Conciliação', icon: DollarSign },
           { key: 'integracoes', label: 'Central de Integrações & Fila', icon: Plug },
-          { key: 'compliance', label: 'RBAC (9 Perfis), FAQ & SUSEP 2026', icon: ShieldCheck },
+          { key: 'compliance', label: 'RBAC, FAQ & SUSEP 2026', icon: ShieldCheck },
         ].map((t) => (
           <button
             key={t.key}

@@ -65,26 +65,24 @@ export default async function CategoryDetailPage({
 
   try {
     const res = await withPublicContext(async (client) => {
-      const [catRes, allCatsRes, prodRes] = await Promise.all([
-        client.query<CategoryOption & { full_description: string; commercial_rules: Record<string, unknown> }>(
-          `SELECT id, slug, name, segment, short_description, full_description, requires_susep_broker, dynamic_form_schema, commercial_rules
-           FROM public.product_categories WHERE slug = $1 AND is_active = TRUE LIMIT 1`,
-          [slug]
-        ),
-        client.query<CategoryOption>(
-          `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
-           FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-        ),
-        client.query<ProductOption & { coverages_info: string[]; exclusions_info: string[] }>(
-          `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
-                  pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo,
-                  pr.coverages_info, pr.exclusions_info
-           FROM public.products pr
-           JOIN public.product_categories pc ON pc.id = pr.category_id
-           JOIN public.partners pt ON pt.id = pr.partner_id
-           WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
-        ),
-      ]);
+      const catRes = await client.query<CategoryOption & { full_description: string; commercial_rules: Record<string, unknown> }>(
+        `SELECT id, slug, name, segment, short_description, full_description, requires_susep_broker, dynamic_form_schema, commercial_rules
+         FROM public.product_categories WHERE slug = $1 AND is_active = TRUE LIMIT 1`,
+        [slug]
+      );
+      const allCatsRes = await client.query<CategoryOption>(
+        `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
+         FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+      );
+      const prodRes = await client.query<ProductOption & { coverages_info: string[]; exclusions_info: string[] }>(
+        `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
+                pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo,
+                pr.coverages_info, pr.exclusions_info
+         FROM public.products pr
+         JOIN public.product_categories pc ON pc.id = pr.category_id
+         JOIN public.partners pt ON pt.id = pr.partner_id
+         WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
+      );
       return {
         category: catRes.rows[0] ?? null,
         allCategories: allCatsRes.rows,

@@ -8,14 +8,18 @@ import { formatBRL, formatDateBR } from '@/lib/format';
 type AnyRow = Record<string, any>;
 
 const EXPORTABLE_REPORTS = [
-  { key: 'commissions', label: 'Comissões (5 Estados)' },
-  { key: 'sales', label: 'Vendas & Contratos' },
-  { key: 'quotes_by_product', label: 'Cotações por Produto' },
-  { key: 'quotes_by_provider', label: 'Cotações por Fornecedor' },
-  { key: 'sellers', label: 'Desempenho Vendedores' },
-  { key: 'partners', label: 'Desempenho Parceiros' },
-  { key: 'loss_reasons', label: 'Motivos de Perda' },
-  { key: 'renewals', label: 'Renovações Próximas' },
+  { key: 'commissions', label: '1. Comissões por Período (5 Estados)' },
+  { key: 'sales', label: '2. Vendas & Contratos por Período' },
+  { key: 'quotes_by_product', label: '3. Cotações por Produto' },
+  { key: 'quotes_by_provider', label: '4. Cotações por Fornecedor' },
+  { key: 'top_products', label: '5. Produtos Mais Procurados' },
+  { key: 'conversion', label: '6. Taxa de Conversão por Canal' },
+  { key: 'loss_reasons', label: '7. Motivos de Perda (CRM)' },
+  { key: 'sellers', label: '8. Desempenho de Vendedores' },
+  { key: 'partners', label: '9. Desempenho de Parceiros' },
+  { key: 'recurring_customers', label: '10. Clientes Recorrentes' },
+  { key: 'renewals', label: '11. Renovações Próximas' },
+  { key: 'avg_service_time', label: '12. Tempo Médio de Atendimento (SLA)' },
 ] as const;
 
 export function AdminReportsSection({ demoFilter, daysFilter }: { demoFilter: string; daysFilter: string }) {

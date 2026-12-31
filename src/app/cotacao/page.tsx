@@ -28,21 +28,19 @@ export default async function CotacaoPage({
   if (dbReady) {
     try {
       const res = await withPublicContext(async (client) => {
-        const [catRes, prodRes] = await Promise.all([
-          client.query<CategoryOption>(
-            `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
-             FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-          ),
-          client.query<ProductOption>(
-            `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
-                    pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
-             FROM public.products pr
-             JOIN public.product_categories pc ON pc.id = pr.category_id
-             JOIN public.partners pt ON pt.id = pr.partner_id
-             WHERE pr.active = TRUE AND pt.approval_status = 'approved'
-             ORDER BY pr.availability_status ASC, pr.name ASC`
-          ),
-        ]);
+        const catRes = await client.query<CategoryOption>(
+          `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
+           FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+        );
+        const prodRes = await client.query<ProductOption>(
+          `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
+                  pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
+           FROM public.products pr
+           JOIN public.product_categories pc ON pc.id = pr.category_id
+           JOIN public.partners pt ON pt.id = pr.partner_id
+           WHERE pr.active = TRUE AND pt.approval_status = 'approved'
+           ORDER BY pr.availability_status ASC, pr.name ASC`
+        );
         return { categories: catRes.rows, products: prodRes.rows };
       });
       categories = res.categories;

@@ -25,8 +25,9 @@ export function AdminGovernanceTab({
   const [usersData, setUsersData] = useState<{ users: AnyRow[]; roles: AnyRow[] } | null>(null);
   const [faqItems, setFaqItems] = useState<AnyRow[]>([]);
   const [contacts, setContacts] = useState<AnyRow[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  // Novo usuário RBAC (9 perfis)
+  // Novo usuário RBAC (perfis granulares)
   const [uName, setUName] = useState('');
   const [uEmail, setUEmail] = useState('');
   const [uPassword, setUPassword] = useState('');
@@ -47,31 +48,13 @@ export function AdminGovernanceTab({
   const [faqA, setFaqA] = useState('');
 
   async function loadGov() {
-    const [uRes, fRes, cRes] = await Promise.all([
-      fetch('/api/admin/users'),
-      fetch('/api/faq?all=1'),
-      fetch('/api/contact'),
-    ]);
-    if (uRes.ok) setUsersData(await uRes.json());
-    if (fRes.ok) {
-      const fj = await fRes.json();
-      setFaqItems(fj.items || []);
-    }
-    if (cRes.ok) {
-      const cj = await cRes.json();
-      setContacts(cj.messages || []);
-    }
-  }
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
+    setLoading(true);
+    try {
       const [uRes, fRes, cRes] = await Promise.all([
         fetch('/api/admin/users'),
         fetch('/api/faq?all=1'),
         fetch('/api/contact'),
       ]);
-      if (!active) return;
       if (uRes.ok) setUsersData(await uRes.json());
       if (fRes.ok) {
         const fj = await fRes.json();
@@ -80,6 +63,33 @@ export function AdminGovernanceTab({
       if (cRes.ok) {
         const cj = await cRes.json();
         setContacts(cj.messages || []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [uRes, fRes, cRes] = await Promise.all([
+          fetch('/api/admin/users'),
+          fetch('/api/faq?all=1'),
+          fetch('/api/contact'),
+        ]);
+        if (!active) return;
+        if (uRes.ok) setUsersData(await uRes.json());
+        if (fRes.ok) {
+          const fj = await fRes.json();
+          setFaqItems(fj.items || []);
+        }
+        if (cRes.ok) {
+          const cj = await cRes.json();
+          setContacts(cj.messages || []);
+        }
+      } finally {
+        if (active) setLoading(false);
       }
     })();
     return () => {
@@ -180,6 +190,14 @@ export function AdminGovernanceTab({
       onNotify('ok', `Status da mensagem atualizado para ${status}.`);
       await loadGov();
     }
+  }
+
+  if (loading && !usersData) {
+    return (
+      <div className="protege-card p-10 text-center text-xs text-slate-500">
+        Carregando Gestão de Usuários RBAC, FAQ e Conformidade SUSEP 2026...
+      </div>
+    );
   }
 
   return (

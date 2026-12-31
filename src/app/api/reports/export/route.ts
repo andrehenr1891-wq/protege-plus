@@ -9,10 +9,14 @@ type ReportType =
   | 'commissions'
   | 'quotes_by_product'
   | 'quotes_by_provider'
+  | 'top_products'
+  | 'conversion'
   | 'sellers'
   | 'partners'
   | 'loss_reasons'
-  | 'renewals';
+  | 'recurring_customers'
+  | 'renewals'
+  | 'avg_service_time';
 
 export async function GET(request: Request) {
   if (!isDatabaseConfigured()) {
@@ -230,6 +234,117 @@ export async function GET(request: Request) {
               ends_at: formatDateBR(r.ends_at),
               premium: formatBRL(r.premium_cents),
             })),
+          };
+        }
+
+        case 'top_products': {
+          const { rows } = await client.query(
+            `SELECT pc.name AS category_name, pc.segment,
+                    COUNT(DISTINCT l.id)::int AS leads_count,
+                    COUNT(DISTINCT qr.id)::int AS quotes_count,
+                    COUNT(DISTINCT ct.id) FILTER (WHERE ct.status <> 'cancelled')::int AS sales_count
+             FROM public.product_categories pc
+             LEFT JOIN public.leads l ON l.product_category_id = pc.id ${demoSql('l')}
+             LEFT JOIN public.quote_requests qr ON qr.product_category_id = pc.id ${demoSql('qr')}
+             LEFT JOIN public.products pr ON pr.category_id = pc.id
+             LEFT JOIN public.contracts ct ON ct.product_id = pr.id ${demoSql('ct')}
+             GROUP BY pc.id, pc.name, pc.segment
+             ORDER BY leads_count DESC, quotes_count DESC`,
+          );
+          return {
+            title: 'Produtos Mais Procurados (Demanda e Vendas)',
+            columns: [
+              { key: 'category_name', label: 'Categoria / Produto' },
+              { key: 'segment', label: 'Segmento' },
+              { key: 'leads_count', label: 'Leads' },
+              { key: 'quotes_count', label: 'Cotacoes' },
+              { key: 'sales_count', label: 'Vendas' },
+            ],
+            rows,
+          };
+        }
+
+        case 'conversion': {
+          const { rows } = await client.query(
+            `SELECT COALESCE(NULLIF(TRIM(l.source_channel), ''), 'direto') AS source_channel,
+                    COUNT(*)::int AS total_leads,
+                    COUNT(*) FILTER (WHERE l.stage IN ('venda_efetivada','pos_venda'))::int AS won_leads,
+                    ROUND(
+                      (COUNT(*) FILTER (WHERE l.stage IN ('venda_efetivada','pos_venda'))::numeric / NULLIF(COUNT(*), 0)) * 100,
+                      1
+                    )::text AS conversion_pct
+             FROM public.leads l
+             WHERE l.created_at >= NOW() - ($1 || ' days')::interval
+               AND ($2::uuid IS NULL OR l.partner_id = $2::uuid)
+               ${demoSql('l')}
+             GROUP BY 1 ORDER BY total_leads DESC`,
+            [days, scopedPartnerId]
+          );
+          return {
+            title: 'Taxa de Conversao por Canal de Origem',
+            columns: [
+              { key: 'source_channel', label: 'Canal de Origem' },
+              { key: 'total_leads', label: 'Total Leads' },
+              { key: 'won_leads', label: 'Vendas Efetivadas' },
+              { key: 'conversion_pct', label: 'Conversao (%)' },
+            ],
+            rows: rows.map((r) => ({ ...r, conversion_pct: `${r.conversion_pct ?? 0}%` })),
+          };
+        }
+
+        case 'recurring_customers': {
+          const { rows } = await client.query(
+            `SELECT c.full_name, c.email, c.person_type,
+                    COUNT(DISTINCT qr.id)::int AS quotes_count,
+                    COUNT(DISTINCT ct.id) FILTER (WHERE ct.status <> 'cancelled')::int AS contracts_count
+             FROM public.customers c
+             LEFT JOIN public.quote_requests qr ON qr.customer_id = c.id ${demoSql('qr')}
+             LEFT JOIN public.contracts ct ON ct.customer_id = c.id ${demoSql('ct')}
+             GROUP BY c.id, c.full_name, c.email, c.person_type
+             HAVING COUNT(DISTINCT qr.id) >= 2 OR COUNT(DISTINCT ct.id) >= 2
+             ORDER BY contracts_count DESC, quotes_count DESC`
+          );
+          return {
+            title: 'Clientes Recorrentes (2+ Cotacoes ou Contratos)',
+            columns: [
+              { key: 'full_name', label: 'Cliente' },
+              { key: 'email', label: 'E-mail' },
+              { key: 'person_type', label: 'Tipo' },
+              { key: 'quotes_count', label: 'Cotacoes' },
+              { key: 'contracts_count', label: 'Contratos Ativos' },
+            ],
+            rows,
+          };
+        }
+
+        case 'avg_service_time': {
+          const { rows } = await client.query(
+            `SELECT
+               COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM (p.created_at - qr.created_at)) / 3600.0)::numeric, 2), 0)::text AS avg_quote_to_proposal_hours,
+               COUNT(DISTINCT qr.id)::int AS quotes_measured,
+               COALESCE((
+                 SELECT ROUND(AVG(EXTRACT(EPOCH FROM (st.resolved_at - st.created_at)) / 3600.0)::numeric, 2)::text
+                 FROM public.support_tickets st WHERE st.resolved_at IS NOT NULL
+               ), '0') AS avg_ticket_resolution_hours
+             FROM public.quote_requests qr
+             JOIN public.proposals p ON p.quote_request_id = qr.id
+             WHERE qr.created_at >= NOW() - ($1 || ' days')::interval
+               AND ($2::uuid IS NULL OR qr.partner_id = $2::uuid)
+               ${demoSql('qr')}`,
+            [days, scopedPartnerId]
+          );
+          const m = rows[0] || {};
+          return {
+            title: 'Tempo Medio de Atendimento (SLA Operacional)',
+            columns: [
+              { key: 'metric', label: 'Indicador SLA' },
+              { key: 'value', label: 'Valor Medido' },
+            ],
+            rows: [
+              { metric: 'Tempo medio Cotacao -> 1a Proposta (horas)', value: `${m.avg_quote_to_proposal_hours ?? 0}h` },
+              { metric: 'Cotacoes medidas no periodo', value: String(m.quotes_measured ?? 0) },
+              { metric: 'Tempo medio de resolucao de chamados (horas)', value: `${m.avg_ticket_resolution_hours ?? 0}h` },
+            ],
           };
         }
 

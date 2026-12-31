@@ -16,6 +16,7 @@ export function AdminIntegrationsTab({
 }) {
   const [data, setData] = useState<AnyRow | null>(null);
   const [queueData, setQueueData] = useState<AnyRow | null>(null);
+  const [loading, setLoading] = useState(true);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [runningAuto, setRunningAuto] = useState(false);
 
@@ -38,24 +39,33 @@ export function AdminIntegrationsTab({
   const [isActive, setIsActive] = useState(false);
 
   async function load() {
-    const [intRes, qRes] = await Promise.all([
-      fetch('/api/admin/integrations'),
-      fetch('/api/automations/run'),
-    ]);
-    if (intRes.ok) setData(await intRes.json());
-    if (qRes.ok) setQueueData(await qRes.json());
+    setLoading(true);
+    try {
+      const [intRes, qRes] = await Promise.all([
+        fetch('/api/admin/integrations'),
+        fetch('/api/automations/run'),
+      ]);
+      if (intRes.ok) setData(await intRes.json());
+      if (qRes.ok) setQueueData(await qRes.json());
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [intRes, qRes] = await Promise.all([
-        fetch('/api/admin/integrations'),
-        fetch('/api/automations/run'),
-      ]);
-      if (!active) return;
-      if (intRes.ok) setData(await intRes.json());
-      if (qRes.ok) setQueueData(await qRes.json());
+      try {
+        const [intRes, qRes] = await Promise.all([
+          fetch('/api/admin/integrations'),
+          fetch('/api/automations/run'),
+        ]);
+        if (!active) return;
+        if (intRes.ok) setData(await intRes.json());
+        if (qRes.ok) setQueueData(await qRes.json());
+      } finally {
+        if (active) setLoading(false);
+      }
     })();
     return () => {
       active = false;
@@ -139,6 +149,14 @@ export function AdminIntegrationsTab({
     } finally {
       setRunningAuto(false);
     }
+  }
+
+  if (loading && !data) {
+    return (
+      <div className="protege-card p-10 text-center text-xs text-slate-500">
+        Carregando Central de Integrações, métricas reais e Fila de Notificações...
+      </div>
+    );
   }
 
   const s = data?.summary || {};
