@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: protege_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: protege_admin
+      POSTGRES_PASSWORD: protege_admin_dev_2026
+      POSTGRES_DB: protege_plus
+    ports:
+      - "5432:5432"
+    volumes:
+      - protege_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U protege_admin -d protege_plus"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  protege_pgdata:

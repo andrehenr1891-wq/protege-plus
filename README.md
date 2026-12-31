@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PROTEGE+ — Marketplace de Seguros, Consórcios e Soluções Financeiras
 
-## Getting Started
+> **Proteção inteligente. Conquistas planejadas.**
 
-First, run the development server:
+Plataforma comercial full-stack (Next.js 16, React 19, TypeScript, Tailwind CSS v4, PostgreSQL 16 com `FORCE ROW LEVEL SECURITY`) projetada para cotação, comparação, distribuição e gestão comercial de seguros, consórcios e soluções financeiras por meio de parceiros devidamente autorizados pela SUSEP e pelo Banco Central do Brasil.
 
+## Principais Módulos Entregues
+- **Site Público & Catálogo Modular (`/`, `/produtos`, `/produtos/[slug]`)**: 18 categorias (8 Seguros, 6 Consórcios, 4 Soluções Financeiras) com formulários dinâmicos, regras comerciais e bloqueio de produtos indisponíveis.
+- **Motor de Cotação Inteligente (`/cotacao`)**: 3 modalidades reais (`manual_assisted`, `partner_redirect`, `api_automated`), deduplicação de leads (30 dias), distribuição ponderada SUSEP-aware e consentimento LGPD.
+- **Comparador Neutro de Seguros (`/comparador`)**: comparação lado a lado de prêmio, franquia, limites, assistências, exclusões relevantes e validade — sem classificar automaticamente a mais barata como melhor.
+- **Simulador Transparente de Consórcios (`/consorcios/simulador`)**: custos discriminados (fundo comum, taxa de administração, fundo de reserva, seguro), comparador entre administradoras BCB, projeção educativa de lance e avisos legais da Resolução BCB nº 285/2023.
+- **Meu Painel de Proteção (`/cliente`)**: apólices, vencimentos, consórcios, cotações, propostas, upload de documentos com SHA-256, chat, chamados, programa de indicação e autoatendimento LGPD (exportação JSON e pedido de exclusão).
+- **Painel Super Administrador (`/admin`)**: Dashboard Recharts com separação estrita entre comissão prevista, aprovada, recebida (caixa) e estornada; CRM Kanban de 11 etapas; módulo financeiro de comissões/parcelas/estornos/cenários; gestão de parceiros/produtos/SUSEP; conectores com credenciais criptografadas (AES-256-GCM) e webhooks HMAC; radar regulatório SUSEP 2026 e trilha imutável de auditoria.
+- **Portal de Parceiros (`/parceiro`)**: ambiente isolado via PostgreSQL `FORCE ROW LEVEL SECURITY`.
+- **Painel de Vendedores/Corretores (`/vendedor`)**: carteira individual, status de habilitação SUSEP por segmento, renovações e extrato de repasses.
+- **Assistente Virtual com Guardrails + Blog Educativo SEO (`/educacao`)**.
+
+## Documentação Adicional
+- [Análise Crítica de Riscos](docs/ANALISE_CRITICA.md)
+- [Arquitetura Técnica](docs/ARQUITETURA_TECNICA.md)
+- [Guia de Implantação](docs/IMPLANTACAO.md)
+
+## Execução Rápida
 ```bash
+docker compose up -d
+npm install
+npm run db:setup
+npm test
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
