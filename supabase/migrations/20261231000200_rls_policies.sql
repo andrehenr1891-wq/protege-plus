@@ -9,6 +9,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'protege_app') THEN
     CREATE ROLE protege_app LOGIN PASSWORD 'protege_app_dev_2026' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
   END IF;
+  IF current_user <> 'protege_app' THEN
+    EXECUTE format('GRANT protege_app TO %I', current_user);
+  END IF;
   GRANT USAGE ON SCHEMA public TO protege_app;
   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO protege_app;
   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO protege_app;
@@ -16,7 +19,7 @@ BEGIN
   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO protege_app;
 EXCEPTION
   WHEN insufficient_privilege THEN
-    RAISE NOTICE 'Managed Postgres sem CREATEROLE — FORCE ROW LEVEL SECURITY aplicado diretamente sobre o usuário principal da conexão.';
+    RAISE NOTICE 'Managed Postgres sem CREATEROLE — isolamento assegurado por políticas RLS + filtros explícitos na camada de aplicação.';
 END $$;
 
 -- Helpers de sessão transacional (compatíveis com SET LOCAL no Node.js ou JWT claims no Supabase)

@@ -62,6 +62,13 @@ export async function GET(request: Request) {
     const data = await withRlsContext(toRlsContext(session), async (client) => {
       const conds: string[] = [];
       const params: unknown[] = [];
+      if (isPartnerRole(session.role)) {
+        params.push(session.partnerId);
+        conds.push(`l.partner_id = $${params.length}`);
+      } else if (session.role === 'seller') {
+        params.push(session.sellerId);
+        conds.push(`l.assigned_seller_id = $${params.length}`);
+      }
       if (stage) {
         params.push(stage);
         conds.push(`l.stage = $${params.length}`);
@@ -70,7 +77,7 @@ export async function GET(request: Request) {
         params.push(sellerId);
         conds.push(`l.assigned_seller_id = $${params.length}`);
       }
-      if (partnerId) {
+      if (partnerId && !isPartnerRole(session.role)) {
         params.push(partnerId);
         conds.push(`l.partner_id = $${params.length}`);
       }
@@ -160,12 +167,14 @@ export async function PATCH(request: Request) {
 
     const meta = extractRequestMeta(request);
     const updated = await withRlsContext(toRlsContext(session), async (client) => {
-      const prevRes = await client.query<{ id: string; stage: string; assigned_seller_id: string | null; is_demo: boolean }>(
-        `SELECT id, stage, assigned_seller_id, is_demo FROM public.leads WHERE id = $1 LIMIT 1`,
+      const prevRes = await client.query<{ id: string; stage: string; assigned_seller_id: string | null; partner_id: string | null; is_demo: boolean }>(
+        `SELECT id, stage, assigned_seller_id, partner_id, is_demo FROM public.leads WHERE id = $1 LIMIT 1`,
         [d.leadId]
       );
       if (prevRes.rows.length === 0) return null;
       const prev = prevRes.rows[0];
+      if (isPartnerRole(session.role) && prev.partner_id !== session.partnerId) return null;
+      if (session.role === 'seller' && prev.assigned_seller_id !== session.sellerId) return null;
 
       const sets: string[] = [];
       const params: unknown[] = [d.leadId];

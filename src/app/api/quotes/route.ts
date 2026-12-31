@@ -5,6 +5,7 @@ import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext, withS
 import {
   extractRequestMeta,
   getCurrentSession,
+  isPartnerRole,
   recordAuditLog,
   recordConsent,
   toRlsContext,
@@ -47,6 +48,16 @@ export async function GET(request: Request) {
     const rows = await withRlsContext(toRlsContext(session), async (client) => {
       const conditions: string[] = [];
       const params: unknown[] = [];
+      if (isPartnerRole(session.role)) {
+        params.push(session.partnerId);
+        conditions.push(`qr.partner_id = $${params.length}`);
+      } else if (session.role === 'customer') {
+        params.push(session.customerId);
+        conditions.push(`qr.customer_id = $${params.length}`);
+      } else if (session.role === 'seller') {
+        params.push(session.sellerId);
+        conditions.push(`l.assigned_seller_id = $${params.length}`);
+      }
       if (demoFilter === 'real') {
         conditions.push('qr.is_demo = FALSE');
       } else if (demoFilter === 'demo') {

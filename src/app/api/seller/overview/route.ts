@@ -12,6 +12,8 @@ export async function GET() {
     return NextResponse.json({ error: 'Acesso restrito ao Painel de Vendedores/Consultores.' }, { status: 403 });
   }
 
+  const scopedSellerId = session.role === 'seller' ? session.sellerId : null;
+
   try {
     const data = await withRlsContext(toRlsContext(session), async (client) => {
       const [sellerInfo, leads, quotes, proposals, commissions, renewals, products] = await Promise.all([
@@ -24,7 +26,9 @@ export async function GET() {
            JOIN public.product_categories pc ON pc.id = l.product_category_id
            LEFT JOIN public.products pr ON pr.id = l.product_id
            LEFT JOIN public.partners pt ON pt.id = l.partner_id
-           ORDER BY l.updated_at DESC LIMIT 100`
+           WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
+           ORDER BY l.updated_at DESC LIMIT 100`,
+          [scopedSellerId]
         ),
         client.query(
           `SELECT qr.*, pc.name AS category_name, pc.segment, pc.requires_susep_broker, pr.name AS product_name, l.full_name AS lead_name
@@ -32,15 +36,20 @@ export async function GET() {
            JOIN public.product_categories pc ON pc.id = qr.product_category_id
            JOIN public.leads l ON l.id = qr.lead_id
            LEFT JOIN public.products pr ON pr.id = qr.product_id
-           ORDER BY qr.created_at DESC LIMIT 80`
+           WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
+           ORDER BY qr.created_at DESC LIMIT 80`,
+          [scopedSellerId]
         ),
         client.query(
           `SELECT p.*, qr.protocol_number, pr.name AS product_name, pt.name AS partner_name
            FROM public.proposals p
            JOIN public.quote_requests qr ON qr.id = p.quote_request_id
+           JOIN public.leads l ON l.id = qr.lead_id
            JOIN public.products pr ON pr.id = p.product_id
            JOIN public.partners pt ON pt.id = p.partner_id
-           ORDER BY p.created_at DESC LIMIT 80`
+           WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
+           ORDER BY p.created_at DESC LIMIT 80`,
+          [scopedSellerId]
         ),
         client.query(
           `SELECT cm.*, ct.contract_number, pr.name AS product_name, pt.name AS partner_name
@@ -48,7 +57,9 @@ export async function GET() {
            JOIN public.contracts ct ON ct.id = cm.contract_id
            JOIN public.products pr ON pr.id = cm.product_id
            JOIN public.partners pt ON pt.id = cm.partner_id
-           ORDER BY cm.created_at DESC LIMIT 80`
+           WHERE ($1::uuid IS NULL OR cm.seller_id = $1::uuid)
+           ORDER BY cm.created_at DESC LIMIT 80`,
+          [scopedSellerId]
         ),
         client.query(
           `SELECT rr.*, cu.full_name AS customer_name, prc.policy_number, prc.insured_asset_description

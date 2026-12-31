@@ -257,9 +257,10 @@ export async function POST(request: Request) {
         }
 
         case 'toggle_product': {
+          const scopedPartnerId = isPartnerRole(session.role) ? session.partnerId : null;
           const res = await client.query<{ id: string }>(
-            `UPDATE public.products SET availability_status = $2 WHERE id = $1 RETURNING id`,
-            [d.productId, d.availabilityStatus]
+            `UPDATE public.products SET availability_status = $2 WHERE id = $1 AND ($3::uuid IS NULL OR partner_id = $3::uuid) RETURNING id`,
+            [d.productId, d.availabilityStatus, scopedPartnerId]
           );
           if (res.rows.length === 0) return { error: 'Produto fora do seu escopo.', status: 404 } as const;
           return { ok: true };
@@ -366,10 +367,11 @@ export async function POST(request: Request) {
         }
 
         case 'cancel_contract': {
+          const scopedPartnerId = isPartnerRole(session.role) ? session.partnerId : null;
           const cRes = await client.query<{ id: string; partner_id: string; is_demo: boolean }>(
             `UPDATE public.contracts SET status = 'cancelled', cancellation_reason = $2, cancelled_at = NOW()
-             WHERE id = $1 AND status <> 'cancelled' RETURNING id, partner_id, is_demo`,
-            [d.contractId, d.reason]
+             WHERE id = $1 AND status <> 'cancelled' AND ($3::uuid IS NULL OR partner_id = $3::uuid) RETURNING id, partner_id, is_demo`,
+            [d.contractId, d.reason, scopedPartnerId]
           );
           if (cRes.rows.length === 0) {
             return { error: 'Contrato não encontrado, já cancelado ou fora do escopo do parceiro.', status: 404 } as const;

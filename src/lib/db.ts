@@ -71,6 +71,17 @@ export async function withRlsContext<T>(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Em bancos gerenciados (ex.: Neon neondb_owner com BYPASSRLS), rebaixamos a transação para
+    // a role NOBYPASSRLS protege_app para que o PostgreSQL aplique FORCE ROW LEVEL SECURITY de fato.
+    if (ctx.role !== 'system') {
+      await client.query('SAVEPOINT protege_rls_role');
+      try {
+        await client.query('SET LOCAL ROLE protege_app');
+        await client.query('RELEASE SAVEPOINT protege_rls_role');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT protege_rls_role');
+      }
+    }
     await client.query(
       `SELECT
         set_config('app.role', $1, true),

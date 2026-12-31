@@ -40,11 +40,18 @@ export async function GET(request: Request) {
     const data = await withRlsContext(toRlsContext(session), async (client) => {
       const conds: string[] = [];
       const params: unknown[] = [];
+      if (isPartnerRole(session.role)) {
+        params.push(session.partnerId);
+        conds.push(`cm.partner_id = $${params.length}`);
+      } else if (session.role === 'seller') {
+        params.push(session.sellerId);
+        conds.push(`cm.seller_id = $${params.length}`);
+      }
       if (status) {
         params.push(status);
         conds.push(`cm.status = $${params.length}`);
       }
-      if (partnerId) {
+      if (partnerId && !isPartnerRole(session.role)) {
         params.push(partnerId);
         conds.push(`cm.partner_id = $${params.length}`);
       }
@@ -220,6 +227,7 @@ export async function PATCH(request: Request) {
 
       if (rows.length === 0) return null;
       const cm = rows[0];
+      if (isPartnerRole(session.role) && cm.partner_id !== session.partnerId) return null;
       const contracted = Number(cm.contracted_amount_cents);
       const repassePct = Number(cm.seller_repasse_pct);
 

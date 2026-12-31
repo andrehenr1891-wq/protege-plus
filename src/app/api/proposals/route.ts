@@ -51,6 +51,20 @@ export async function GET(request: Request) {
       const conditions: string[] = [];
       const params: unknown[] = [];
 
+      // Defesa em profundidade: escopo explícito por perfil além do PostgreSQL RLS
+      if (!session) {
+        conditions.push(`p.is_demo = TRUE AND p.status = 'sent'`);
+      } else if (isPartnerRole(session.role)) {
+        params.push(session.partnerId);
+        conditions.push(`p.partner_id = $${params.length}`);
+      } else if (session.role === 'customer') {
+        params.push(session.customerId);
+        conditions.push(`qr.customer_id = $${params.length}`);
+      } else if (session.role === 'seller') {
+        params.push(session.sellerId);
+        conditions.push(`l.assigned_seller_id = $${params.length}`);
+      }
+
       if (quoteRequestId) {
         params.push(quoteRequestId);
         conditions.push(`p.quote_request_id = $${params.length}`);
@@ -90,6 +104,7 @@ export async function GET(request: Request) {
           bp.full_name AS broker_name, bp.susep_code AS broker_susep_code
          FROM public.proposals p
          JOIN public.quote_requests qr ON qr.id = p.quote_request_id
+         JOIN public.leads l ON l.id = qr.lead_id
          JOIN public.products pr ON pr.id = p.product_id
          JOIN public.product_categories pc ON pc.id = pr.category_id
          JOIN public.partners pt ON pt.id = p.partner_id
