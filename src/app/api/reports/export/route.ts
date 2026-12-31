@@ -323,11 +323,11 @@ export async function GET(request: Request) {
                COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM (p.created_at - qr.created_at)) / 3600.0)::numeric, 2), 0)::text AS avg_quote_to_proposal_hours,
                COUNT(DISTINCT qr.id)::int AS quotes_measured,
                COALESCE((
-                 SELECT ROUND(AVG(EXTRACT(EPOCH FROM (st.resolved_at - st.created_at)) / 3600.0)::numeric, 2)::text
-                 FROM public.support_tickets st WHERE st.resolved_at IS NOT NULL
+                 SELECT ROUND(AVG(EXTRACT(EPOCH FROM (st.updated_at - st.created_at)) / 3600.0)::numeric, 2)::text
+                 FROM public.support_tickets st WHERE st.status IN ('resolved', 'closed')
                ), '0') AS avg_ticket_resolution_hours
              FROM public.quote_requests qr
-             JOIN public.proposals p ON p.quote_request_id = qr.id
+             LEFT JOIN public.proposals p ON p.quote_request_id = qr.id
              WHERE qr.created_at >= NOW() - ($1 || ' days')::interval
                AND ($2::uuid IS NULL OR qr.partner_id = $2::uuid)
                ${demoSql('qr')}`,
