@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { verifyHmacSignature } from '@/lib/crypto';
 import { recordAuditLog } from '@/lib/auth';
 
@@ -8,6 +8,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const { slug } = await context.params;
   const rawBody = await request.text();
   const signature = request.headers.get('x-protege-signature') || request.headers.get('x-hub-signature-256');

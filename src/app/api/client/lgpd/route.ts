@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { extractRequestMeta, getCurrentSession, recordAuditLog, recordConsent } from '@/lib/auth';
 
 const deleteReqSchema = z.object({
@@ -11,6 +11,9 @@ const deleteReqSchema = z.object({
  * LGPD Art. 18, V — Portabilidade e acesso completo aos dados pessoais do titular.
  */
 export async function GET(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
   const meta = extractRequestMeta(request);
@@ -73,6 +76,9 @@ export async function GET(request: Request) {
  * (preservando apenas guarda obrigatória regulatória SUSEP/BCB/Fiscal prevista no Art. 16).
  */
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
   const meta = extractRequestMeta(request);

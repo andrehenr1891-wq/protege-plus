@@ -1,23 +1,38 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { ShieldCheck, AlertTriangle, ArrowRight } from 'lucide-react';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
-export default function CadastroPage() {
+function CadastroForm() {
+  const searchParams = useSearchParams();
+  const initialRef = searchParams.get('ref') || '';
+
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [personType, setPersonType] = useState<'PF' | 'PJ'>('PF');
   const [cpfCnpj, setCpfCnpj] = useState('');
   const [phone, setPhone] = useState('');
-  const [referralCodeUsed, setReferralCodeUsed] = useState('');
+  const [referralCodeUsed, setReferralCodeUsed] = useState(initialRef);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
   const [allowWhatsapp, setAllowWhatsapp] = useState(false);
   const [allowMarketing, setAllowMarketing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dbMissing, setDbMissing] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.database === 'not_configured') setDbMissing(true);
+      })
+      .catch(() => {});
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,7 +70,14 @@ export default function CadastroPage() {
   }
 
   return (
-    <div className="max-w-xl mx-auto px-4 sm:px-6 py-12">
+    <div className="max-w-xl mx-auto px-4 sm:px-6 py-12 space-y-6">
+      {dbMissing && (
+        <DatabaseSetupNotice
+          compact
+          title="Cadastro real aguardando vinculação do banco PostgreSQL"
+          description="Conecte Neon Postgres ou Supabase em Vercel Dashboard → Storage e faça Redeploy para ativar o registro de contas e consentimentos LGPD."
+        />
+      )}
       <div className="protege-card p-6 sm:p-8 space-y-6">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-[#0D9488] flex items-center gap-1.5">
@@ -252,5 +274,13 @@ export default function CadastroPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function CadastroPage() {
+  return (
+    <Suspense fallback={<div className="p-12 text-center text-sm text-slate-500">Carregando...</div>}>
+      <CadastroForm />
+    </Suspense>
   );
 }

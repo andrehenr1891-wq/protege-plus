@@ -2,8 +2,9 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { ArrowLeft, BookOpen, ArrowRight } from 'lucide-react';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { formatDateBR } from '@/lib/format';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,15 +14,22 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const post = await withPublicContext(async (client) => {
-    const { rows } = await client.query<{ seo_title: string; seo_description: string }>(
-      `SELECT seo_title, seo_description FROM public.blog_posts WHERE slug = $1 AND published = TRUE LIMIT 1`,
-      [slug]
-    );
-    return rows[0];
-  });
-  if (!post) return { title: 'Artigo não encontrado' };
-  return { title: post.seo_title, description: post.seo_description };
+  if (!isDatabaseConfigured()) {
+    return { title: 'Educação Financeira' };
+  }
+  try {
+    const post = await withPublicContext(async (client) => {
+      const { rows } = await client.query<{ seo_title: string; seo_description: string }>(
+        `SELECT seo_title, seo_description FROM public.blog_posts WHERE slug = $1 AND published = TRUE LIMIT 1`,
+        [slug]
+      );
+      return rows[0];
+    });
+    if (!post) return { title: 'Artigo não encontrado' };
+    return { title: post.seo_title, description: post.seo_description };
+  } catch {
+    return { title: 'Educação Financeira' };
+  }
 }
 
 export default async function EducacaoPostPage({
@@ -30,21 +38,47 @@ export default async function EducacaoPostPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const post = await withPublicContext(async (client) => {
-    const { rows } = await client.query<{
-      title: string;
-      subtitle: string;
-      category_tag: string;
-      read_time_minutes: number;
-      content_markdown: string;
-      published_at: string;
-    }>(
-      `SELECT title, subtitle, category_tag, read_time_minutes, content_markdown, published_at
-       FROM public.blog_posts WHERE slug = $1 AND published = TRUE LIMIT 1`,
-      [slug]
+
+  if (!isDatabaseConfigured()) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+        <Link href="/educacao" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#155EEF]">
+          <ArrowLeft className="w-3.5 h-3.5" /> Voltar para Educação PROTEGE+
+        </Link>
+        <DatabaseSetupNotice title="Artigo aguardando vinculação do banco PostgreSQL" />
+      </div>
     );
-    return rows[0] ?? null;
-  });
+  }
+
+  let post: {
+    title: string;
+    subtitle: string;
+    category_tag: string;
+    read_time_minutes: number;
+    content_markdown: string;
+    published_at: string;
+  } | null = null;
+
+  try {
+    post = await withPublicContext(async (client) => {
+      const { rows } = await client.query<NonNullable<typeof post>>(
+        `SELECT title, subtitle, category_tag, read_time_minutes, content_markdown, published_at
+         FROM public.blog_posts WHERE slug = $1 AND published = TRUE LIMIT 1`,
+        [slug]
+      );
+      return rows[0] ?? null;
+    });
+  } catch (err) {
+    console.error('[EducacaoPostPage DB]', err);
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+        <Link href="/educacao" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#155EEF]">
+          <ArrowLeft className="w-3.5 h-3.5" /> Voltar para Educação PROTEGE+
+        </Link>
+        <DatabaseSetupNotice title="Erro temporário ao carregar artigo do PostgreSQL" />
+      </div>
+    );
+  }
 
   if (!post) notFound();
 

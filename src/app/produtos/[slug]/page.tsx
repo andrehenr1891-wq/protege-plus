@@ -2,9 +2,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { ArrowLeft, ShieldCheck, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { getCurrentSession } from '@/lib/auth';
 import { QuoteWizard, type CategoryOption, type ProductOption } from '@/components/QuoteWizard';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 import { QUOTING_MODALITIES, SEGMENT_LABELS } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
@@ -15,18 +16,25 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const cat = await withPublicContext(async (client) => {
-    const { rows } = await client.query<{ name: string; seo_title: string | null; seo_description: string | null }>(
-      `SELECT name, seo_title, seo_description FROM public.product_categories WHERE slug = $1 LIMIT 1`,
-      [slug]
-    );
-    return rows[0];
-  });
-  if (!cat) return { title: 'Categoria não encontrada' };
-  return {
-    title: cat.seo_title || cat.name,
-    description: cat.seo_description || `Cotação e comparação transparente de ${cat.name} na PROTEGE+.`,
-  };
+  if (!isDatabaseConfigured()) {
+    return { title: 'Detalhes da Categoria' };
+  }
+  try {
+    const cat = await withPublicContext(async (client) => {
+      const { rows } = await client.query<{ name: string; seo_title: string | null; seo_description: string | null }>(
+        `SELECT name, seo_title, seo_description FROM public.product_categories WHERE slug = $1 LIMIT 1`,
+        [slug]
+      );
+      return rows[0];
+    });
+    if (!cat) return { title: 'Categoria não encontrada' };
+    return {
+      title: cat.seo_title || cat.name,
+      description: cat.seo_description || `Cotação e comparação transparente de ${cat.name} na PROTEGE+.`,
+    };
+  } catch {
+    return { title: 'Detalhes da Categoria' };
+  }
 }
 
 export default async function CategoryDetailPage({
@@ -37,33 +45,66 @@ export default async function CategoryDetailPage({
   const { slug } = await params;
   const session = await getCurrentSession();
 
-  const { category, allCategories, products } = await withPublicContext(async (client) => {
-    const [catRes, allCatsRes, prodRes] = await Promise.all([
-      client.query<CategoryOption & { full_description: string; commercial_rules: Record<string, unknown> }>(
-        `SELECT id, slug, name, segment, short_description, full_description, requires_susep_broker, dynamic_form_schema, commercial_rules
-         FROM public.product_categories WHERE slug = $1 AND is_active = TRUE LIMIT 1`,
-        [slug]
-      ),
-      client.query<CategoryOption>(
-        `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
-         FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-      ),
-      client.query<ProductOption & { coverages_info: string[]; exclusions_info: string[] }>(
-        `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
-                pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo,
-                pr.coverages_info, pr.exclusions_info
-         FROM public.products pr
-         JOIN public.product_categories pc ON pc.id = pr.category_id
-         JOIN public.partners pt ON pt.id = pr.partner_id
-         WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
-      ),
-    ]);
-    return {
-      category: catRes.rows[0] ?? null,
-      allCategories: allCatsRes.rows,
-      products: prodRes.rows,
-    };
-  });
+  if (!isDatabaseConfigured()) {
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+        <Link href="/produtos" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#155EEF]">
+          <ArrowLeft className="w-3.5 h-3.5" /> Voltar ao catálogo completo
+        </Link>
+        <DatabaseSetupNotice
+          title="Detalhes da categoria aguardando conexão com PostgreSQL"
+          description="Conecte o banco Neon Postgres ou Supabase na aba Storage do projeto na Vercel e faça Redeploy para carregar os formulários dinâmicos e produtos autorizados desta categoria."
+        />
+      </div>
+    );
+  }
+
+  let category: (CategoryOption & { full_description: string; commercial_rules: Record<string, unknown> }) | null = null;
+  let allCategories: CategoryOption[] = [];
+  let products: Array<ProductOption & { coverages_info: string[]; exclusions_info: string[] }> = [];
+
+  try {
+    const res = await withPublicContext(async (client) => {
+      const [catRes, allCatsRes, prodRes] = await Promise.all([
+        client.query<CategoryOption & { full_description: string; commercial_rules: Record<string, unknown> }>(
+          `SELECT id, slug, name, segment, short_description, full_description, requires_susep_broker, dynamic_form_schema, commercial_rules
+           FROM public.product_categories WHERE slug = $1 AND is_active = TRUE LIMIT 1`,
+          [slug]
+        ),
+        client.query<CategoryOption>(
+          `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
+           FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+        ),
+        client.query<ProductOption & { coverages_info: string[]; exclusions_info: string[] }>(
+          `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
+                  pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo,
+                  pr.coverages_info, pr.exclusions_info
+           FROM public.products pr
+           JOIN public.product_categories pc ON pc.id = pr.category_id
+           JOIN public.partners pt ON pt.id = pr.partner_id
+           WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
+        ),
+      ]);
+      return {
+        category: catRes.rows[0] ?? null,
+        allCategories: allCatsRes.rows,
+        products: prodRes.rows,
+      };
+    });
+    category = res.category;
+    allCategories = res.allCategories;
+    products = res.products;
+  } catch (err) {
+    console.error('[CategoryDetailPage DB]', err);
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+        <Link href="/produtos" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#155EEF]">
+          <ArrowLeft className="w-3.5 h-3.5" /> Voltar ao catálogo completo
+        </Link>
+        <DatabaseSetupNotice title="Erro temporário ao consultar o catálogo no banco PostgreSQL" />
+      </div>
+    );
+  }
 
   if (!category) notFound();
   const catProducts = products.filter((p) => p.category_slug === category.slug);

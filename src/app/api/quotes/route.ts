@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { metric } from '@vercel/functions';
-import { withRlsContext, withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext, withSystemContext } from '@/lib/db';
 import {
   extractRequestMeta,
   getCurrentSession,
@@ -32,6 +32,9 @@ const createQuoteSchema = z.object({
 });
 
 export async function GET(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
@@ -83,6 +86,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const startedAt = performance.now();
   try {
     const body = await request.json();

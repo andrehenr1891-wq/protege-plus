@@ -1,9 +1,10 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Lock, ArrowRight, AlertTriangle, Users } from 'lucide-react';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 const DEMO_ACCOUNTS = [
   { label: 'Super Admin (SUSEP Verificado)', email: 'admin@protegemais.demo', role: '/admin' },
@@ -22,6 +23,16 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dbMissing, setDbMissing] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.database === 'not_configured') setDbMissing(true);
+      })
+      .catch(() => {});
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -47,7 +58,15 @@ function LoginForm() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12 space-y-6">
+      {dbMissing && (
+        <DatabaseSetupNotice
+          compact
+          title="Autenticação e painéis aguardando vinculação do banco PostgreSQL"
+          description="As sessões reais, RBAC, isolamento RLS e contas de homologação abaixo dependem do PostgreSQL. Conecte Neon Postgres ou Supabase em Vercel Dashboard → Storage e clique em Redeploy."
+        />
+      )}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
       <div className="lg:col-span-6 protege-card p-6 sm:p-8 space-y-6">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-[#155EEF]">Acesso Seguro PROTEGE+</p>
@@ -155,6 +174,7 @@ function LoginForm() {
             </button>
           ))}
         </div>
+      </div>
       </div>
     </div>
   );

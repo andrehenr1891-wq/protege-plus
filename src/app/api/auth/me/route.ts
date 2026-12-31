@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getCurrentSession, toRlsContext } from '@/lib/auth';
-import { withRlsContext } from '@/lib/db';
+import { isDatabaseConfigured, withRlsContext } from '@/lib/db';
 
 export async function GET() {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ authenticated: false, user: null, database: 'not_configured' });
+  }
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ authenticated: false, user: null });

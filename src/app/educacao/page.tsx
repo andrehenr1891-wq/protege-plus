@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { BookOpen, ArrowRight } from 'lucide-react';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { formatDateBR } from '@/lib/format';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 export const metadata: Metadata = {
   title: 'Educação Financeira e Seguros',
@@ -13,21 +14,32 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function EducacaoPage() {
-  const posts = await withPublicContext(async (client) => {
-    const { rows } = await client.query<{
-      slug: string;
-      title: string;
-      subtitle: string;
-      category_tag: string;
-      read_time_minutes: number;
-      excerpt: string;
-      published_at: string;
-    }>(
-      `SELECT slug, title, subtitle, category_tag, read_time_minutes, excerpt, published_at
-       FROM public.blog_posts WHERE published = TRUE ORDER BY published_at DESC`
-    );
-    return rows;
-  });
+  const dbReady = isDatabaseConfigured();
+  let posts: Array<{
+    slug: string;
+    title: string;
+    subtitle: string;
+    category_tag: string;
+    read_time_minutes: number;
+    excerpt: string;
+    published_at: string;
+  }> = [];
+  let dbError = false;
+
+  if (dbReady) {
+    try {
+      posts = await withPublicContext(async (client) => {
+        const { rows } = await client.query<(typeof posts)[number]>(
+          `SELECT slug, title, subtitle, category_tag, read_time_minutes, excerpt, published_at
+           FROM public.blog_posts WHERE published = TRUE ORDER BY published_at DESC`
+        );
+        return rows;
+      });
+    } catch (err) {
+      console.error('[EducacaoPage DB]', err);
+      dbError = true;
+    }
+  }
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
@@ -42,6 +54,17 @@ export default async function EducacaoPage() {
           Conteúdo educativo objetivo para responder às principais dúvidas dos consumidores brasileiros antes da contratação.
         </p>
       </div>
+
+      {(!dbReady || dbError) && (
+        <DatabaseSetupNotice
+          title={
+            dbError
+              ? 'Erro temporário ao carregar artigos do PostgreSQL'
+              : 'Artigos educativos aguardando vinculação do banco PostgreSQL'
+          }
+          description="Os guias educativos (como escolher seguro auto, consórcio vs. financiamento, como funciona o lance, o que avaliar antes de contratar e comparação de coberturas) são publicados diretamente do banco PostgreSQL. Conecte Neon ou Supabase em Vercel Dashboard → Storage e clique em Redeploy."
+        />
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {posts.map((post) => (

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { metric } from '@vercel/functions';
-import { withRlsContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext } from '@/lib/db';
 import {
   extractRequestMeta,
   getCurrentSession,
@@ -35,6 +35,9 @@ const createProposalSchema = z.object({
 });
 
 export async function GET(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ ...databaseUnavailablePayload(), proposals: [] }, { status: 503 });
+  }
   const session = await getCurrentSession();
   const { searchParams } = new URL(request.url);
   const quoteRequestId = searchParams.get('quoteRequestId');
@@ -113,6 +116,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });

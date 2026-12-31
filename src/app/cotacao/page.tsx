@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { getCurrentSession } from '@/lib/auth';
 import { QuoteWizard, type CategoryOption, type ProductOption } from '@/components/QuoteWizard';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 export const metadata: Metadata = {
   title: 'Cotação Inteligente',
@@ -18,25 +19,39 @@ export default async function CotacaoPage({
 }) {
   const sp = await searchParams;
   const session = await getCurrentSession();
+  const dbReady = isDatabaseConfigured();
 
-  const { categories, products } = await withPublicContext(async (client) => {
-    const [catRes, prodRes] = await Promise.all([
-      client.query<CategoryOption>(
-        `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
-         FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-      ),
-      client.query<ProductOption>(
-        `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
-                pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
-         FROM public.products pr
-         JOIN public.product_categories pc ON pc.id = pr.category_id
-         JOIN public.partners pt ON pt.id = pr.partner_id
-         WHERE pr.active = TRUE AND pt.approval_status = 'approved'
-         ORDER BY pr.availability_status ASC, pr.name ASC`
-      ),
-    ]);
-    return { categories: catRes.rows, products: prodRes.rows };
-  });
+  let categories: CategoryOption[] = [];
+  let products: ProductOption[] = [];
+  let dbError = false;
+
+  if (dbReady) {
+    try {
+      const res = await withPublicContext(async (client) => {
+        const [catRes, prodRes] = await Promise.all([
+          client.query<CategoryOption>(
+            `SELECT id, slug, name, segment, short_description, requires_susep_broker, dynamic_form_schema
+             FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+          ),
+          client.query<ProductOption>(
+            `SELECT pr.id, pr.category_id, pc.slug AS category_slug, pr.name, pr.summary,
+                    pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
+             FROM public.products pr
+             JOIN public.product_categories pc ON pc.id = pr.category_id
+             JOIN public.partners pt ON pt.id = pr.partner_id
+             WHERE pr.active = TRUE AND pt.approval_status = 'approved'
+             ORDER BY pr.availability_status ASC, pr.name ASC`
+          ),
+        ]);
+        return { categories: catRes.rows, products: prodRes.rows };
+      });
+      categories = res.categories;
+      products = res.products;
+    } catch (err) {
+      console.error('[CotacaoPage DB]', err);
+      dbError = true;
+    }
+  }
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
@@ -52,14 +67,25 @@ export default async function CotacaoPage({
         </p>
       </div>
 
-      <QuoteWizard
-        categories={categories}
-        products={products}
-        initialCategorySlug={sp.categoria}
-        initialSegment={sp.segment}
-        defaultEmail={session?.email}
-        defaultName={session?.fullName}
-      />
+      {!dbReady || dbError || categories.length === 0 ? (
+        <DatabaseSetupNotice
+          title={
+            dbError
+              ? 'Não foi possível conectar ao PostgreSQL para iniciar a cotação'
+              : 'Motor de Cotação aguardando vinculação do banco PostgreSQL'
+          }
+          description="Como todas as cotações são gravadas de forma real e auditável (leads, protocolos, consentimentos LGPD e direcionamento a corretores SUSEP), é necessário vincular um banco Neon Postgres ou Supabase em Vercel Dashboard → Storage e clicar em Redeploy."
+        />
+      ) : (
+        <QuoteWizard
+          categories={categories}
+          products={products}
+          initialCategorySlug={sp.categoria}
+          initialSegment={sp.segment}
+          defaultEmail={session?.email}
+          defaultName={session?.fullName}
+        />
+      )}
     </div>
   );
 }

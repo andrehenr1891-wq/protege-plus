@@ -11,6 +11,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { formatBRL, formatPercentBR } from '@/lib/format';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 interface SimComparison {
   administratorId: string;
@@ -65,9 +66,12 @@ export function ConsortiumSimulator() {
   const [loading, setLoading] = useState(false);
   const [comparisons, setComparisons] = useState<SimComparison[]>([]);
   const [legalNotice, setLegalNotice] = useState('');
+  const [databaseConnected, setDatabaseConnected] = useState(true);
+  const [simError, setSimError] = useState<string | null>(null);
 
   async function runSimulation(overrides?: { seg?: string; credit?: number; term?: number }) {
     setLoading(true);
+    setSimError(null);
     try {
       const res = await fetch('/api/consortium/simulate', {
         method: 'POST',
@@ -85,7 +89,12 @@ export function ConsortiumSimulator() {
       if (res.ok) {
         setComparisons(data.comparisons || []);
         setLegalNotice(data.legalNotice || '');
+        setDatabaseConnected(data.databaseConnected !== false);
+      } else {
+        setSimError(data?.error || 'Não foi possível calcular a simulação.');
       }
+    } catch {
+      setSimError('Erro de conexão ao recalcular simulação.');
     } finally {
       setLoading(false);
     }
@@ -107,6 +116,19 @@ export function ConsortiumSimulator() {
 
   return (
     <div className="space-y-8">
+      {!databaseConnected && (
+        <DatabaseSetupNotice
+          compact
+          title="Modo de Simulação Matemática Educacional (PostgreSQL ainda não vinculado)"
+          description="Você já pode calcular parcelas, fundo comum, taxa de administração, fundo de reserva e projeção de lances abaixo. Para comparar administradoras cadastradas no Banco Central e solicitar propostas oficiais com grupo e cota, conecte Neon Postgres ou Supabase em Vercel Dashboard → Storage e clique em Redeploy."
+        />
+      )}
+      {simError && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{simError}</span>
+        </div>
+      )}
       {/* Formulário do Simulador */}
       <div className="protege-card p-6 sm:p-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-2">

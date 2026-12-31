@@ -13,6 +13,7 @@ import {
   Check,
 } from 'lucide-react';
 import { formatBRL, formatDateBR } from '@/lib/format';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 interface ProposalItem {
   id: string;
@@ -46,6 +47,8 @@ interface ProposalItem {
 export function InsuranceComparator({ isAuthenticated }: { isAuthenticated: boolean }) {
   const [proposals, setProposals] = useState<ProposalItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dbNotConfigured, setDbNotConfigured] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [maxPrice, setMaxPrice] = useState('');
   const [maxDeductible, setMaxDeductible] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -55,12 +58,25 @@ export function InsuranceComparator({ isAuthenticated }: { isAuthenticated: bool
 
   async function loadProposals() {
     setLoading(true);
+    setDbNotConfigured(false);
+    setLoadError(null);
     try {
       const res = await fetch('/api/proposals?segment=seguros');
       const data = await res.json();
+      if (!res.ok) {
+        if (data?.code === 'DATABASE_NOT_CONFIGURED') {
+          setDbNotConfigured(true);
+        } else {
+          setLoadError(data?.error || 'Não foi possível carregar as propostas agora.');
+        }
+        setProposals([]);
+        return;
+      }
       const list: ProposalItem[] = data.proposals || [];
       setProposals(list);
       setSelectedIds(list.slice(0, 3).map((p) => p.id));
+    } catch {
+      setLoadError('Erro de conexão ao buscar propostas válidas.');
     } finally {
       setLoading(false);
     }
@@ -220,6 +236,22 @@ export function InsuranceComparator({ isAuthenticated }: { isAuthenticated: bool
       {loading ? (
         <div className="protege-card p-10 text-center text-sm text-slate-500">
           Carregando propostas válidas de parceiros...
+        </div>
+      ) : dbNotConfigured ? (
+        <DatabaseSetupNotice
+          title="Comparador de Seguros aguardando vinculação do banco PostgreSQL"
+          description="Como a PROTEGE+ compara exclusivamente propostas válidas registradas no PostgreSQL por seguradoras e corretores habilitados na SUSEP, conecte o banco Neon Postgres ou Supabase em Vercel Dashboard → Storage e clique em Redeploy para ativar o comparador completo."
+        />
+      ) : loadError ? (
+        <div className="protege-card p-8 text-center space-y-3">
+          <p className="text-base font-bold text-rose-800">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadProposals}
+            className="px-4 py-2 rounded-xl bg-[#155EEF] text-white text-xs font-semibold hover:bg-[#0E4BC7]"
+          >
+            Tentar novamente
+          </button>
         </div>
       ) : filtered.length === 0 ? (
         <div className="protege-card p-10 text-center space-y-3">

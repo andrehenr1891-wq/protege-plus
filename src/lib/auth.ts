@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import type { PoolClient } from 'pg';
-import { withSystemContext, type RlsSessionContext } from './db';
+import { isDatabaseConfigured, withSystemContext, type RlsSessionContext } from './db';
 import { generateSecureToken, hashToken } from './crypto';
 
 export const SESSION_COOKIE_NAME = 'protege_session';
@@ -73,89 +73,98 @@ export async function createSession(
 export async function destroySession(): Promise<void> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (token) {
-    const tokenHash = hashToken(token);
-    await withSystemContext(async (client) => {
-      await client.query(
-        `UPDATE public.auth_sessions SET revoked_at = NOW() WHERE token_hash = $1`,
-        [tokenHash]
-      );
-    });
+  if (token && isDatabaseConfigured()) {
+    try {
+      const tokenHash = hashToken(token);
+      await withSystemContext(async (client) => {
+        await client.query(
+          `UPDATE public.auth_sessions SET revoked_at = NOW() WHERE token_hash = $1`,
+          [tokenHash]
+        );
+      });
+    } catch (err) {
+      console.error('[auth.destroySession]', err);
+    }
   }
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
 export async function getSessionFromToken(token: string | undefined): Promise<SessionUser | null> {
-  if (!token) return null;
+  if (!token || !isDatabaseConfigured()) return null;
   const tokenHash = hashToken(token);
 
-  return withSystemContext(async (client) => {
-    const { rows } = await client.query<{
-      user_id: string;
-      email: string;
-      full_name: string;
-      role_code: SessionUser['role'];
-      organization_id: string;
-      partner_id: string | null;
-      partner_name: string | null;
-      customer_id: string | null;
-      seller_id: string | null;
-      susep_code: string | null;
-      susep_segments: string[] | null;
-      susep_status: string;
-      susep_valid_until: string | null;
-      is_demo: boolean;
-    }>(
-      `SELECT
-        p.id AS user_id,
-        p.email,
-        p.full_name,
-        r.code AS role_code,
-        p.organization_id,
-        p.partner_id,
-        pt.name AS partner_name,
-        c.id AS customer_id,
-        s.id AS seller_id,
-        p.susep_code,
-        p.susep_segments,
-        p.susep_status,
-        p.susep_valid_until::text,
-        p.is_demo
-      FROM public.auth_sessions ses
-      JOIN public.auth_users au ON au.id = ses.user_id
-      JOIN public.profiles p ON p.id = au.id
-      JOIN public.roles r ON r.id = p.role_id
-      LEFT JOIN public.partners pt ON pt.id = p.partner_id
-      LEFT JOIN public.customers c ON c.profile_id = p.id
-      LEFT JOIN public.sellers s ON s.profile_id = p.id
-      WHERE ses.token_hash = $1
-        AND ses.revoked_at IS NULL
-        AND ses.expires_at > NOW()
-        AND au.active = TRUE
-        AND p.active = TRUE
-      LIMIT 1`,
-      [tokenHash]
-    );
+  try {
+    return await withSystemContext(async (client) => {
+      const { rows } = await client.query<{
+        user_id: string;
+        email: string;
+        full_name: string;
+        role_code: SessionUser['role'];
+        organization_id: string;
+        partner_id: string | null;
+        partner_name: string | null;
+        customer_id: string | null;
+        seller_id: string | null;
+        susep_code: string | null;
+        susep_segments: string[] | null;
+        susep_status: string;
+        susep_valid_until: string | null;
+        is_demo: boolean;
+      }>(
+        `SELECT
+          p.id AS user_id,
+          p.email,
+          p.full_name,
+          r.code AS role_code,
+          p.organization_id,
+          p.partner_id,
+          pt.name AS partner_name,
+          c.id AS customer_id,
+          s.id AS seller_id,
+          p.susep_code,
+          p.susep_segments,
+          p.susep_status,
+          p.susep_valid_until::text,
+          p.is_demo
+        FROM public.auth_sessions ses
+        JOIN public.auth_users au ON au.id = ses.user_id
+        JOIN public.profiles p ON p.id = au.id
+        JOIN public.roles r ON r.id = p.role_id
+        LEFT JOIN public.partners pt ON pt.id = p.partner_id
+        LEFT JOIN public.customers c ON c.profile_id = p.id
+        LEFT JOIN public.sellers s ON s.profile_id = p.id
+        WHERE ses.token_hash = $1
+          AND ses.revoked_at IS NULL
+          AND ses.expires_at > NOW()
+          AND au.active = TRUE
+          AND p.active = TRUE
+        LIMIT 1`,
+        [tokenHash]
+      );
 
-    if (rows.length === 0) return null;
-    const row = rows[0];
-    return {
-      userId: row.user_id,
-      email: row.email,
-      fullName: row.full_name,
-      role: row.role_code,
-      organizationId: row.organization_id,
-      partnerId: row.partner_id,
-      partnerName: row.partner_name,
-      customerId: row.customer_id,
-      sellerId: row.seller_id,
-      susepCode: row.susep_code,
-      susepSegments: row.susep_segments ?? [],
-      susepStatus: row.susep_status,
-      susepValidUntil: row.susep_valid_until,
-      isDemo: row.is_demo,
-    };
-  });
+      if (rows.length === 0) return null;
+      const row = rows[0];
+      return {
+        userId: row.user_id,
+        email: row.email,
+        fullName: row.full_name,
+        role: row.role_code,
+        organizationId: row.organization_id,
+        partnerId: row.partner_id,
+        partnerName: row.partner_name,
+        customerId: row.customer_id,
+        sellerId: row.seller_id,
+        susepCode: row.susep_code,
+        susepSegments: row.susep_segments ?? [],
+        susepStatus: row.susep_status,
+        susepValidUntil: row.susep_valid_until,
+        isDemo: row.is_demo,
+      };
+    });
+  } catch (err) {
+    console.error('[auth.getSessionFromToken]', err);
+    return null;
+  }
 }
 
 export async function getCurrentSession(): Promise<SessionUser | null> {

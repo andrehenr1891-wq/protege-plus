@@ -10,11 +10,16 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminPage() {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const session = await getCurrentSession();
   if (!session) redirect('/entrar?next=/admin');
   if (!isStaffRole(session.role)) {
     redirect('/cliente');
   }
-  return <AdminPortal />;
+  const sp = await searchParams;
+  return <AdminPortal initialTab={sp.tab} />;
 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { withRlsContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext } from '@/lib/db';
 import { extractRequestMeta, getCurrentSession, recordAuditLog, toRlsContext } from '@/lib/auth';
 import { sha256Buffer } from '@/lib/crypto';
 
@@ -15,6 +15,9 @@ const ALLOWED_TYPES = new Set([
 const MAX_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB (compatível com limite de 4.5 MB Vercel Functions)
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
 

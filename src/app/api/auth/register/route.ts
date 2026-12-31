@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { metric } from '@vercel/functions';
-import { withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { hashPassword } from '@/lib/crypto';
 import { createSession, extractRequestMeta, recordAuditLog, recordConsent } from '@/lib/auth';
 import { sendConsentAwareNotification } from '@/lib/integrations/connector';
@@ -21,6 +21,9 @@ const registerSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const startedAt = performance.now();
   try {
     const body = await request.json();

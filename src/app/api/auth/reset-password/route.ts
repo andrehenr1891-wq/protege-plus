@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { generateSecureToken, hashPassword, hashToken } from '@/lib/crypto';
 import { extractRequestMeta, recordAuditLog } from '@/lib/auth';
 
@@ -14,6 +14,9 @@ const confirmSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   try {
     const parsed = requestSchema.safeParse(await request.json());
     if (!parsed.success) {
@@ -68,6 +71,9 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   try {
     const parsed = confirmSchema.safeParse(await request.json());
     if (!parsed.success) {

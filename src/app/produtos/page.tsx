@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { ArrowRight, ShieldCheck, KeyRound, Landmark, AlertCircle } from 'lucide-react';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { QUOTING_MODALITIES, SEGMENT_LABELS } from '@/lib/format';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 export const metadata: Metadata = {
   title: 'Catálogo de Produtos',
@@ -19,41 +20,57 @@ export default async function ProdutosPage({
 }) {
   const sp = await searchParams;
   const activeSegment = sp.segment || 'all';
+  const dbReady = isDatabaseConfigured();
 
-  const { categories, products } = await withPublicContext(async (client) => {
-    const [catRes, prodRes] = await Promise.all([
-      client.query<{
-        id: string;
-        slug: string;
-        name: string;
-        segment: string;
-        short_description: string;
-        requires_susep_broker: boolean;
-      }>(
-        `SELECT id, slug, name, segment, short_description, requires_susep_broker
-         FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-      ),
-      client.query<{
-        id: string;
-        category_slug: string;
-        name: string;
-        partner_name: string;
-        quoting_modality: 'manual_assisted' | 'api_automated' | 'partner_redirect';
-        availability_status: string;
-        is_demo: boolean;
-      }>(
-        `SELECT pr.id, pc.slug AS category_slug, pr.name, pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
-         FROM public.products pr
-         JOIN public.product_categories pc ON pc.id = pr.category_id
-         JOIN public.partners pt ON pt.id = pr.partner_id
-         WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
-      ),
-    ]);
-    return { categories: catRes.rows, products: prodRes.rows };
-  });
+  let categories: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    segment: string;
+    short_description: string;
+    requires_susep_broker: boolean;
+  }> = [];
+  let products: Array<{
+    id: string;
+    category_slug: string;
+    name: string;
+    partner_name: string;
+    quoting_modality: 'manual_assisted' | 'api_automated' | 'partner_redirect';
+    availability_status: string;
+    is_demo: boolean;
+  }> = [];
+  let dbError = false;
+
+  if (dbReady) {
+    try {
+      const res = await withPublicContext(async (client) => {
+        const [catRes, prodRes] = await Promise.all([
+          client.query<(typeof categories)[number]>(
+            `SELECT id, slug, name, segment, short_description, requires_susep_broker
+             FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+          ),
+          client.query<(typeof products)[number]>(
+            `SELECT pr.id, pc.slug AS category_slug, pr.name, pt.name AS partner_name, pr.quoting_modality, pr.availability_status, pr.is_demo
+             FROM public.products pr
+             JOIN public.product_categories pc ON pc.id = pr.category_id
+             JOIN public.partners pt ON pt.id = pr.partner_id
+             WHERE pr.active = TRUE AND pt.approval_status = 'approved'`
+          ),
+        ]);
+        return { categories: catRes.rows, products: prodRes.rows };
+      });
+      categories = res.categories;
+      products = res.products;
+    } catch (err) {
+      console.error('[ProdutosPage DB]', err);
+      dbError = true;
+    }
+  }
 
   const filtered =
     activeSegment === 'all' ? categories : categories.filter((c) => c.segment === activeSegment);
+
+  const countBySeg = (seg: string) => categories.filter((c) => c.segment === seg).length;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
@@ -71,10 +88,10 @@ export default async function ProdutosPage({
         </div>
         <div className="flex flex-wrap gap-2">
           {[
-            { key: 'all', label: 'Todos (18)' },
-            { key: 'seguros', label: 'Seguros (8)' },
-            { key: 'consorcios', label: 'Consórcios (6)' },
-            { key: 'solucoes_financeiras', label: 'Soluções Financeiras (4)' },
+            { key: 'all', label: `Todos (${categories.length})` },
+            { key: 'seguros', label: `Seguros (${countBySeg('seguros')})` },
+            { key: 'consorcios', label: `Consórcios (${countBySeg('consorcios')})` },
+            { key: 'solucoes_financeiras', label: `Soluções Financeiras (${countBySeg('solucoes_financeiras')})` },
           ].map((tab) => (
             <Link
               key={tab.key}
@@ -90,6 +107,17 @@ export default async function ProdutosPage({
           ))}
         </div>
       </div>
+
+      {(!dbReady || dbError) && (
+        <DatabaseSetupNotice
+          title={
+            dbError
+              ? 'Não foi possível consultar o banco PostgreSQL neste momento'
+              : 'Catálogo modular aguardando vinculação do banco PostgreSQL'
+          }
+          description="Para manter total transparência e nunca exibir produtos fictícios fora do banco, as 18 categorias de Seguros, Consórcios e Soluções Financeiras e os produtos de parceiros autorizados são carregados diretamente do PostgreSQL. Conecte o banco Neon ou Supabase na aba Storage da Vercel e clique em Redeploy."
+        />
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filtered.map((cat) => {

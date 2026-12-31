@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { withRlsContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext } from '@/lib/db';
 import { extractRequestMeta, getCurrentSession, isStaffRole, recordAuditLog, toRlsContext } from '@/lib/auth';
 
 const createTicketSchema = z.object({
@@ -18,6 +18,9 @@ const patchTicketSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session || !session.customerId) {
     return NextResponse.json({ error: 'Faça login com uma conta de cliente para abrir chamado.' }, { status: 401 });
@@ -72,6 +75,9 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session || !isStaffRole(session.role)) {
     return NextResponse.json({ error: 'Apenas equipe autorizada pode atualizar chamados.' }, { status: 403 });

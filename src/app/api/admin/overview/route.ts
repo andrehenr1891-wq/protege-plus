@@ -1,8 +1,14 @@
 import { NextResponse } from 'next/server';
-import { withRlsContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext } from '@/lib/db';
 import { getCurrentSession, isStaffRole, toRlsContext } from '@/lib/auth';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_SEGMENTS = new Set(['seguros', 'consorcios', 'solucoes_financeiras']);
+
 export async function GET(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
   if (!isStaffRole(session.role)) {
@@ -11,9 +17,12 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const demo = searchParams.get('demo') || 'all'; // 'all' | 'demo' | 'real'
-  const partnerId = searchParams.get('partnerId') || '';
-  const sellerId = searchParams.get('sellerId') || '';
-  const segment = searchParams.get('segment') || '';
+  const rawPartnerId = searchParams.get('partnerId') || '';
+  const rawSellerId = searchParams.get('sellerId') || '';
+  const rawSegment = searchParams.get('segment') || '';
+  const partnerId = UUID_RE.test(rawPartnerId) ? rawPartnerId : '';
+  const sellerId = UUID_RE.test(rawSellerId) ? rawSellerId : '';
+  const segment = VALID_SEGMENTS.has(rawSegment) ? rawSegment : '';
   const days = Number(searchParams.get('days') || '365');
 
   try {
@@ -21,10 +30,10 @@ export async function GET(request: Request) {
       const demoSql = (alias: string) =>
         demo === 'real' ? `AND ${alias}.is_demo = FALSE` : demo === 'demo' ? `AND ${alias}.is_demo = TRUE` : '';
 
-      const pFilter = partnerId ? `AND partner_id = '${partnerId.replace(/[^a-f0-9-]/gi, '')}'` : '';
-      const sFilter = sellerId ? `AND seller_id = '${sellerId.replace(/[^a-f0-9-]/gi, '')}'` : '';
-      const leadSellerFilter = sellerId ? `AND assigned_seller_id = '${sellerId.replace(/[^a-f0-9-]/gi, '')}'` : '';
-      const segFilter = segment ? `AND segment = '${segment.replace(/[^a-z_]/gi, '')}'` : '';
+      const pFilter = partnerId ? `AND partner_id = '${partnerId}'` : '';
+      const sFilter = sellerId ? `AND seller_id = '${sellerId}'` : '';
+      const leadSellerFilter = sellerId ? `AND assigned_seller_id = '${sellerId}'` : '';
+      const segFilter = segment ? `AND segment = '${segment}'` : '';
       const safeDays = Math.max(1, Math.min(1095, Number.isFinite(days) ? days : 365));
 
       const [

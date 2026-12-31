@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { KeyRound, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 export default function RecuperarSenhaPage() {
   const [step, setStep] = useState<'request' | 'confirm'>('request');
@@ -12,6 +13,16 @@ export default function RecuperarSenhaPage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [dbMissing, setDbMissing] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.database === 'not_configured') setDbMissing(true);
+      })
+      .catch(() => {});
+  }, []);
 
   async function handleRequest(e: React.FormEvent) {
     e.preventDefault();
@@ -34,6 +45,8 @@ export default function RecuperarSenhaPage() {
         setToken(data.devResetToken);
       }
       setStep('confirm');
+    } catch {
+      setError('Erro de conexão ao solicitar recuperação.');
     } finally {
       setLoading(false);
     }
@@ -56,13 +69,22 @@ export default function RecuperarSenhaPage() {
         return;
       }
       setMessage(data.message);
+    } catch {
+      setError('Erro de conexão ao redefinir senha.');
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="max-w-md mx-auto px-4 py-12">
+    <div className="max-w-md mx-auto px-4 py-12 space-y-5">
+      {dbMissing && (
+        <DatabaseSetupNotice
+          compact
+          title="Recuperação de senha aguardando banco PostgreSQL"
+          description="Conecte Neon Postgres ou Supabase em Vercel Dashboard → Storage e clique em Redeploy para ativar a emissão de tokens de uso único."
+        />
+      )}
       <div className="protege-card p-6 sm:p-8 space-y-6">
         <div>
           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#155EEF] uppercase">

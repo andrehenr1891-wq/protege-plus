@@ -50,35 +50,58 @@ function detectIntent(message: string): {
 }
 
 export async function generateAssistantResponse(
-  client: PoolClient,
+  client: PoolClient | null,
   userMessage: string
 ): Promise<AssistantReply> {
   const intent = detectIntent(userMessage);
 
-  // Buscar catálogo real ativo no banco para fundamentar a resposta
-  const { rows: categories } = await client.query<{ name: string; slug: string; segment: string }>(
-    `SELECT name, slug, segment FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-  );
-  const { rows: activeProducts } = await client.query<{
+  let categories: Array<{ name: string; slug: string; segment: string }> = [
+    { name: 'Seguro Automóveis', slug: 'seguro-automoveis', segment: 'seguros' },
+    { name: 'Seguro Motocicletas', slug: 'seguro-motocicletas', segment: 'seguros' },
+    { name: 'Seguro Residencial', slug: 'seguro-residencial', segment: 'seguros' },
+    { name: 'Seguro de Vida', slug: 'seguro-vida', segment: 'seguros' },
+    { name: 'Seguro Empresarial', slug: 'seguro-empresarial', segment: 'seguros' },
+    { name: 'Consórcio de Imóveis', slug: 'consorcio-imoveis', segment: 'consorcios' },
+    { name: 'Consórcio de Automóveis', slug: 'consorcio-automoveis', segment: 'consorcios' },
+    { name: 'Consórcio de Motocicletas', slug: 'consorcio-motocicletas', segment: 'consorcios' },
+    { name: 'Consórcio de Caminhões e Máquinas', slug: 'consorcio-caminhoes', segment: 'consorcios' },
+    { name: 'Consórcio de Serviços', slug: 'consorcio-servicos', segment: 'consorcios' },
+  ];
+  let activeProducts: Array<{
     name: string;
     partner_name: string;
     segment: string;
     quoting_modality: string;
-  }>(
-    `SELECT pr.name, pt.name AS partner_name, pc.segment, pr.quoting_modality
-     FROM public.products pr
-     JOIN public.partners pt ON pt.id = pr.partner_id
-     JOIN public.product_categories pc ON pc.id = pr.category_id
-     WHERE pr.active = TRUE AND pr.availability_status = 'available'
-     LIMIT 12`
-  );
+  }> = [];
+
+  if (client) {
+    // Buscar catálogo real ativo no banco para fundamentar a resposta
+    const catRes = await client.query<{ name: string; slug: string; segment: string }>(
+      `SELECT name, slug, segment FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+    );
+    const prodRes = await client.query<{
+      name: string;
+      partner_name: string;
+      segment: string;
+      quoting_modality: string;
+    }>(
+      `SELECT pr.name, pt.name AS partner_name, pc.segment, pr.quoting_modality
+       FROM public.products pr
+       JOIN public.partners pt ON pt.id = pr.partner_id
+       JOIN public.product_categories pc ON pc.id = pr.category_id
+       WHERE pr.active = TRUE AND pr.availability_status = 'available'
+       LIMIT 12`
+    );
+    if (catRes.rows.length > 0) categories = catRes.rows;
+    activeProducts = prodRes.rows;
+  }
 
   // Se Vercel AI Gateway estiver configurado, utiliza LLM real com contexto aterrado no banco
   const gatewayKey = process.env.AI_GATEWAY_API_KEY;
   if (gatewayKey) {
     try {
       const modelId = process.env.AI_MODEL_ID || 'google/gemini-2.5-flash';
-      const catalogContext = `Categorias ativas: ${categories.map((c) => `${c.name} (${c.segment})`).join(', ')}.\nProdutos disponíveis cadastrados: ${activeProducts.map((p) => `${p.name} via ${p.partner_name} [${p.quoting_modality}]`).join('; ')}.`;
+      const catalogContext = `Categorias ativas: ${categories.map((c) => `${c.name} (${c.segment})`).join(', ')}.\nProdutos disponíveis cadastrados: ${activeProducts.length > 0 ? activeProducts.map((p) => `${p.name} via ${p.partner_name} [${p.quoting_modality}]`).join('; ') : 'Catálogo aguardando conexão com PostgreSQL.'}`;
       const res = await fetch('https://ai-gateway.vercel.sh/v1/chat/completions', {
         method: 'POST',
         headers: {

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { withRlsContext, withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext, withSystemContext } from '@/lib/db';
 import {
   extractRequestMeta,
   getCurrentSession,
@@ -16,6 +16,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) {
     return NextResponse.json({ error: 'Autenticação necessária para contratar uma proposta.' }, { status: 401 });

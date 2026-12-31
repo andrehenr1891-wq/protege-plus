@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { SEGMENT_LABELS } from '@/lib/format';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 export const dynamic = 'force-dynamic';
 
@@ -173,6 +174,12 @@ export default async function HomePage() {
 
       {/* TRÊS SEGMENTOS DO CATÁLOGO MODULAR */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-10">
+        {!dbReady && (
+          <DatabaseSetupNotice
+            title="Ambiente online na Vercel — aguardando vinculação do banco PostgreSQL"
+            description="A interface pública, o Simulador Matemático de Consórcios e a Assistente Virtual PROTEGE+ já estão ativos. Para ativar o catálogo completo de 18 categorias, cotações reais, comparador, login e painéis com persistência, conecte Neon Postgres ou Supabase em Vercel Dashboard → Storage e clique em Redeploy."
+          />
+        )}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[#155EEF] mb-1">
@@ -186,7 +193,7 @@ export default async function HomePage() {
             href="/produtos"
             className="text-sm font-semibold text-[#155EEF] hover:underline inline-flex items-center gap-1"
           >
-            Ver todas as {categories.length} categorias <ArrowRight className="w-4 h-4" />
+            Ver todas as {categories.length > 0 ? categories.length : 18} categorias <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
 

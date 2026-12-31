@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { verifyHmacSignature } from '@/lib/crypto';
 
 /**
@@ -30,6 +30,10 @@ export async function POST(request: Request) {
   if (appSecret && !verifyHmacSignature(rawBody, signature, appSecret)) {
     metric('webhooks.received', 1, { provider: 'whatsapp', outcome: 'unauthorized' });
     return NextResponse.json({ error: 'Assinatura X-Hub-Signature-256 inválida.' }, { status: 401 });
+  }
+
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
   }
 
   try {

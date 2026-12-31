@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { metric } from '@vercel/functions';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { simulateConsortium } from '@/lib/format';
 
 const simSchema = z.object({
@@ -26,6 +26,51 @@ export async function POST(request: Request) {
     }
 
     const input = parsed.data;
+
+    if (!isDatabaseConfigured()) {
+      const adminFee = input.customAdminFeePct ?? 16;
+      const reserveFund = input.customReserveFundPct ?? 2;
+      const insPct = input.includeInsurance ? 0.03 : 0;
+      const simulation = simulateConsortium({
+        creditValueReais: input.creditValueReais,
+        termMonths: input.termMonths,
+        adminFeePct: adminFee,
+        reserveFundPct: reserveFund,
+        insuranceMonthlyPct: insPct,
+        bidPercent: input.bidPercent,
+        embeddedBidPercent: input.embeddedBidPercent,
+      });
+
+      metric('consortium.simulated', 1, { segment: input.segment, mode: 'math_only' });
+
+      return NextResponse.json({
+        classification: 'ESTIMATIVA_EDUCATIVA',
+        isOfficialProposal: false,
+        databaseConnected: false,
+        segment: input.segment,
+        comparisons: [
+          {
+            administratorId: 'math-reference',
+            partnerId: 'none',
+            administratorName: 'Simulação Matemática Educacional (sem administradora vinculada)',
+            bcbAuthorizationCode: 'Parâmetro de referência — conecte o banco PostgreSQL para comparar administradoras BCB',
+            adjustmentIndex: input.segment === 'imoveis' ? 'INCC (referência)' : 'IPCA / Tabela do Bem (referência)',
+            adminFeePct: adminFee,
+            reserveFundPct: reserveFund,
+            insuranceMonthlyPct: insPct,
+            termMonthsApplied: input.termMonths,
+            bidRulesSummary:
+              'Cálculo educacional puro (fundo comum + taxa de administração + fundo de reserva + seguro opcional). Não representa oferta de nenhuma administradora específica e nunca garante contemplação imediata.',
+            supportsRequestedSegment: true,
+            isDemo: false,
+            simulation,
+          },
+        ],
+        legalNotice:
+          'Todas as cifras acima são ESTIMATIVAS EDUCATIVAS para planejamento inicial (Lei 11.795/2008 e Resolução BCB nº 285/2023). Conecte o banco PostgreSQL na Vercel para comparar administradoras autorizadas cadastradas e solicitar propostas oficiais com grupo e cota.',
+      });
+    }
+
     const admins = await withPublicContext(async (client) => {
       const { rows } = await client.query<{
         id: string;
@@ -85,11 +130,12 @@ export async function POST(request: Request) {
       };
     });
 
-    metric('consortium.simulated', 1, { segment: input.segment });
+    metric('consortium.simulated', 1, { segment: input.segment, mode: 'db' });
 
     return NextResponse.json({
       classification: 'ESTIMATIVA_EDUCATIVA',
       isOfficialProposal: false,
+      databaseConnected: true,
       segment: input.segment,
       comparisons,
       legalNotice:

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { withRlsContext, withSystemContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext, withSystemContext } from '@/lib/db';
 import {
   extractRequestMeta,
   getCurrentSession,
@@ -99,6 +99,9 @@ const actionSchema = z.discriminatedUnion('action', [
 ]);
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
 
@@ -458,6 +461,9 @@ export async function POST(request: Request) {
 }
 
 export async function GET() {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   // Retornar referência rápida de conformidade SUSEP 2026 & BCB para tela de governança
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });

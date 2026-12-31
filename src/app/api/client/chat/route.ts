@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { withRlsContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext } from '@/lib/db';
 import { getCurrentSession, toRlsContext } from '@/lib/auth';
 
 const chatSchema = z.object({
@@ -10,6 +10,9 @@ const chatSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
 

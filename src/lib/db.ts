@@ -21,6 +21,16 @@ function resolveConnectionString(): string | undefined {
   );
 }
 
+export const DATABASE_NOT_CONFIGURED_MESSAGE =
+  'Banco de dados PostgreSQL ainda não vinculado neste ambiente Vercel. Conecte Neon Postgres ou Supabase em Vercel Dashboard → Storage e faça Redeploy para ativar esta função.';
+
+export function databaseUnavailablePayload() {
+  return {
+    error: DATABASE_NOT_CONFIGURED_MESSAGE,
+    code: 'DATABASE_NOT_CONFIGURED' as const,
+  };
+}
+
 export function isDatabaseConfigured(): boolean {
   return Boolean(resolveConnectionString());
 }
@@ -35,9 +45,7 @@ export function getPool(): Pool {
   if (!_pool) {
     const connectionString = resolveConnectionString();
     if (!connectionString) {
-      throw new Error(
-        'DATABASE_URL / POSTGRES_URL não configurada. Conecte Neon ou Supabase no projeto Vercel.'
-      );
+      throw new Error(DATABASE_NOT_CONFIGURED_MESSAGE);
     }
     _pool = new Pool({
       connectionString,

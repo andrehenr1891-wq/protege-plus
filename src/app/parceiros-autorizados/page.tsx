@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { Building2, ShieldCheck, KeyRound, Landmark, ArrowRight } from 'lucide-react';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
+import { DatabaseSetupNotice } from '@/components/DatabaseSetupNotice';
 
 export const metadata: Metadata = {
   title: 'Parceiros Autorizados',
@@ -12,29 +13,57 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function ParceirosAutorizadosPage() {
-  const { partners, insurers, admins } = await withPublicContext(async (client) => {
-    const [p, i, a] = await Promise.all([
-      client.query<{
-        id: string;
-        name: string;
-        legal_name: string;
-        cnpj: string;
-        partner_type: string;
-        regulatory_authority: string;
-        regulatory_code: string | null;
-        description: string | null;
-        sla_hours: number;
-        is_demo: boolean;
-      }>(`SELECT * FROM public.partners WHERE approval_status = 'approved' AND active = TRUE ORDER BY partner_type, name`),
-      client.query<{ partner_id: string; susep_registration_code: string; authorized_lines: string[]; assistance_phone: string | null }>(
-        `SELECT partner_id, susep_registration_code, authorized_lines, assistance_phone FROM public.insurers WHERE active = TRUE`
-      ),
-      client.query<{ partner_id: string; bcb_authorization_code: string; default_adjustment_index: string; bid_rules_summary: string }>(
-        `SELECT partner_id, bcb_authorization_code, default_adjustment_index, bid_rules_summary FROM public.consortium_administrators WHERE active = TRUE`
-      ),
-    ]);
-    return { partners: p.rows, insurers: i.rows, admins: a.rows };
-  });
+  const dbReady = isDatabaseConfigured();
+  let partners: Array<{
+    id: string;
+    name: string;
+    legal_name: string;
+    cnpj: string;
+    partner_type: string;
+    regulatory_authority: string;
+    regulatory_code: string | null;
+    description: string | null;
+    sla_hours: number;
+    is_demo: boolean;
+  }> = [];
+  let insurers: Array<{
+    partner_id: string;
+    susep_registration_code: string;
+    authorized_lines: string[];
+    assistance_phone: string | null;
+  }> = [];
+  let admins: Array<{
+    partner_id: string;
+    bcb_authorization_code: string;
+    default_adjustment_index: string;
+    bid_rules_summary: string;
+  }> = [];
+  let dbError = false;
+
+  if (dbReady) {
+    try {
+      const res = await withPublicContext(async (client) => {
+        const [p, i, a] = await Promise.all([
+          client.query<(typeof partners)[number]>(
+            `SELECT * FROM public.partners WHERE approval_status = 'approved' AND active = TRUE ORDER BY partner_type, name`
+          ),
+          client.query<(typeof insurers)[number]>(
+            `SELECT partner_id, susep_registration_code, authorized_lines, assistance_phone FROM public.insurers WHERE active = TRUE`
+          ),
+          client.query<(typeof admins)[number]>(
+            `SELECT partner_id, bcb_authorization_code, default_adjustment_index, bid_rules_summary FROM public.consortium_administrators WHERE active = TRUE`
+          ),
+        ]);
+        return { partners: p.rows, insurers: i.rows, admins: a.rows };
+      });
+      partners = res.partners;
+      insurers = res.insurers;
+      admins = res.admins;
+    } catch (err) {
+      console.error('[ParceirosAutorizadosPage DB]', err);
+      dbError = true;
+    }
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
@@ -54,6 +83,17 @@ export default async function ParceirosAutorizadosPage() {
           Acessar Portal do Parceiro
         </Link>
       </div>
+
+      {(!dbReady || dbError) && (
+        <DatabaseSetupNotice
+          title={
+            dbError
+              ? 'Erro temporário ao consultar parceiros no banco PostgreSQL'
+              : 'Diretório de parceiros aguardando vinculação do banco PostgreSQL'
+          }
+          description="Os registros de seguradoras (SUSEP), administradoras de consórcios (BCB) e instituições parceiras são mantidos exclusivamente no banco relacional PostgreSQL. Conecte Neon ou Supabase em Vercel Dashboard → Storage e clique em Redeploy."
+        />
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {partners.map((pt) => {

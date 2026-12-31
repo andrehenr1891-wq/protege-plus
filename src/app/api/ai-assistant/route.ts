@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { metric } from '@vercel/functions';
-import { withSystemContext } from '@/lib/db';
+import { isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { getCurrentSession } from '@/lib/auth';
 import { generateAssistantResponse } from '@/lib/ai-assistant';
 
@@ -19,6 +19,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Mensagem inválida.' }, { status: 400 });
     }
     const { message, conversationId, requestHumanHandoff } = parsed.data;
+
+    if (!isDatabaseConfigured()) {
+      const reply = await generateAssistantResponse(null, message);
+      const handoff = Boolean(requestHumanHandoff || reply.needsHumanHandoff);
+      metric('ai.assistant_query', 1, { source: reply.source, handoff: String(handoff), persisted: 'false' });
+      return NextResponse.json({
+        conversationId: null,
+        handoff,
+        persisted: false,
+        ...reply,
+      });
+    }
+
     const session = await getCurrentSession();
 
     const result = await withSystemContext(async (client) => {
@@ -68,12 +81,13 @@ export async function POST(request: Request) {
         ]
       );
 
-      return { conversationId: convId, handoff, ...reply };
+      return { conversationId: convId, handoff, persisted: true, ...reply };
     });
 
     metric('ai.assistant_query', 1, {
       source: result.source,
       handoff: String(result.handoff),
+      persisted: 'true',
     });
     return NextResponse.json(result);
   } catch (err) {

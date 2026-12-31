@@ -34,12 +34,22 @@ import {
 } from '@/lib/format';
 
 type AdminTab = 'dashboard' | 'crm' | 'comissoes' | 'gestao' | 'integracoes' | 'compliance';
+const VALID_ADMIN_TABS: ReadonlySet<string> = new Set([
+  'dashboard',
+  'crm',
+  'comissoes',
+  'gestao',
+  'integracoes',
+  'compliance',
+]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRow = Record<string, any>;
 
-export function AdminPortal() {
-  const [tab, setTab] = useState<AdminTab>('dashboard');
+export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
+  const [tab, setTab] = useState<AdminTab>(
+    initialTab && VALID_ADMIN_TABS.has(initialTab) ? (initialTab as AdminTab) : 'dashboard'
+  );
   const [demoFilter, setDemoFilter] = useState<'all' | 'real' | 'demo'>('all');
   const [daysFilter, setDaysFilter] = useState('365');
   const [partnerFilter, setPartnerFilter] = useState('');

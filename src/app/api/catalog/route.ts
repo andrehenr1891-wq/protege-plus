@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
-import { withPublicContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withPublicContext } from '@/lib/db';
 
 export async function GET(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const segment = searchParams.get('segment');

@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
-import { withRlsContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext } from '@/lib/db';
 import { getCurrentSession, isPartnerRole, isStaffRole, toRlsContext } from '@/lib/auth';
 
 export async function GET() {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
   const session = await getCurrentSession();
   if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
   if (!isPartnerRole(session.role) && !isStaffRole(session.role)) {
