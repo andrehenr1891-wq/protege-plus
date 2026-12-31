@@ -1,7 +1,20 @@
 import { NextResponse } from 'next/server';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 
 export async function GET() {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(
+      {
+        status: 'awaiting_database',
+        service: 'PROTEGE+ Marketplace API',
+        database: 'not_configured',
+        nextStep:
+          'Conecte o banco Neon Postgres ou Supabase em Vercel Dashboard -> protege-plus -> Storage e execute Redeploy para aplicar automaticamente as 41 tabelas, RLS e seed.',
+      },
+      { status: 200 }
+    );
+  }
+
   try {
     const dbStatus = await withPublicContext(async (client) => {
       const { rows } = await client.query<{ now: string; categories: string }>(

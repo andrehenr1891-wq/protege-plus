@@ -21,6 +21,10 @@ function resolveConnectionString(): string | undefined {
   );
 }
 
+export function isDatabaseConfigured(): boolean {
+  return Boolean(resolveConnectionString());
+}
+
 function shouldUseSsl(connectionString: string): boolean {
   if (/sslmode=disable/i.test(connectionString)) return false;
   if (/localhost|127\.0\.0\.1/i.test(connectionString)) return false;

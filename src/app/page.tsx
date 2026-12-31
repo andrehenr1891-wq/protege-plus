@@ -17,48 +17,64 @@ import {
   KeyRound,
   Landmark,
 } from 'lucide-react';
-import { withPublicContext } from '@/lib/db';
+import { isDatabaseConfigured, withPublicContext } from '@/lib/db';
 import { SEGMENT_LABELS } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const { categories, partnersCount, posts, demoProposalsCount } = await withPublicContext(async (client) => {
-    const [catRes, ptRes, postRes, propRes] = await Promise.all([
-      client.query<{
-        id: string;
-        slug: string;
-        name: string;
-        segment: string;
-        short_description: string;
-        requires_susep_broker: boolean;
-      }>(
-        `SELECT id, slug, name, segment, short_description, requires_susep_broker
-         FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
-      ),
-      client.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count FROM public.partners WHERE approval_status = 'approved' AND active = TRUE`
-      ),
-      client.query<{
-        slug: string;
-        title: string;
-        category_tag: string;
-        read_time_minutes: number;
-        excerpt: string;
-      }>(
-        `SELECT slug, title, category_tag, read_time_minutes, excerpt FROM public.blog_posts WHERE published = TRUE ORDER BY published_at DESC LIMIT 3`
-      ),
-      client.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count FROM public.proposals WHERE status = 'sent'`
-      ),
-    ]);
-    return {
-      categories: catRes.rows,
-      partnersCount: Number(ptRes.rows[0]?.count ?? 0),
-      posts: postRes.rows,
-      demoProposalsCount: Number(propRes.rows[0]?.count ?? 0),
-    };
-  });
+  const dbReady = isDatabaseConfigured();
+  let categories: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    segment: string;
+    short_description: string;
+    requires_susep_broker: boolean;
+  }> = [];
+  let partnersCount = 0;
+  let posts: Array<{
+    slug: string;
+    title: string;
+    category_tag: string;
+    read_time_minutes: number;
+    excerpt: string;
+  }> = [];
+  let demoProposalsCount = 0;
+
+  if (dbReady) {
+    try {
+      const res = await withPublicContext(async (client) => {
+        const [catRes, ptRes, postRes, propRes] = await Promise.all([
+          client.query<(typeof categories)[number]>(
+            `SELECT id, slug, name, segment, short_description, requires_susep_broker
+             FROM public.product_categories WHERE is_active = TRUE ORDER BY sort_order ASC`
+          ),
+          client.query<{ count: string }>(
+            `SELECT COUNT(*)::text AS count FROM public.partners WHERE approval_status = 'approved' AND active = TRUE`
+          ),
+          client.query<(typeof posts)[number]>(
+            `SELECT slug, title, category_tag, read_time_minutes, excerpt FROM public.blog_posts WHERE published = TRUE ORDER BY published_at DESC LIMIT 3`
+          ),
+          client.query<{ count: string }>(
+            `SELECT COUNT(*)::text AS count FROM public.proposals WHERE status = 'sent'`
+          ),
+        ]);
+        return {
+          categories: catRes.rows,
+          partnersCount: Number(ptRes.rows[0]?.count ?? 0),
+          posts: postRes.rows,
+          demoProposalsCount: Number(propRes.rows[0]?.count ?? 0),
+        };
+      });
+      categories = res.categories;
+      partnersCount = res.partnersCount;
+      posts = res.posts;
+      demoProposalsCount = res.demoProposalsCount;
+    } catch (err) {
+      console.error('[HomePage DB]', err);
+    }
+  }
 
   const seguros = categories.filter((c) => c.segment === 'seguros');
   const consorcios = categories.filter((c) => c.segment === 'consorcios');
