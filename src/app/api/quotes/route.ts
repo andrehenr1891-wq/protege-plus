@@ -10,7 +10,8 @@ import {
   recordConsent,
   toRlsContext,
 } from '@/lib/auth';
-import { dispatchPartnerQuote, sendConsentAwareNotification } from '@/lib/integrations/connector';
+import { executeMultiProviderQuote, sendConsentAwareNotification } from '@/lib/integrations/connector';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 const createQuoteSchema = z.object({
   categorySlug: z.string().min(2),
@@ -115,6 +116,18 @@ export async function POST(request: Request) {
     const d = parsed.data;
     const session = await getCurrentSession();
     const meta = extractRequestMeta(request);
+
+    const rl = await checkRateLimit({
+      key: `quotes:ip:${meta.ipAddress || 'unknown'}`,
+      limit: 25,
+      windowSeconds: 60,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Limite temporário de solicitações atingido. Aguarde um minuto e tente novamente.' },
+        { status: 429 }
+      );
+    }
 
     const result = await withSystemContext(async (client) => {
       // 1. Validar categoria ativa
@@ -327,38 +340,55 @@ export async function POST(request: Request) {
         userAgent: meta.userAgent,
       });
 
-      // 8. Roteamento real nas 3 modalidades (manual_assisted / partner_redirect / api_automated)
-      const dispatch = await dispatchPartnerQuote(client, {
+      // 8. Motor Central Multi-Provedor (consultas simultâneas para APIs ativas + redirecionamento + manual assistido)
+      const multiDispatch = await executeMultiProviderQuote(client, {
+        organizationId: orgId,
         quoteRequestId,
         protocolNumber,
-        partnerId: product?.partner_id ?? null,
-        productId: product?.id ?? null,
-        requestedModality: modality,
-        redirectUrl: product?.partner_redirect_url ?? null,
+        categoryId: category.id,
+        categorySlug: category.slug,
+        segment: category.segment as 'seguros' | 'consorcios' | 'solucoes_financeiras',
+        requiresSusepBroker: category.requires_susep_broker,
+        assignedBrokerProfileId: category.requires_susep_broker ? assignedSeller?.profile_id ?? null : null,
+        selectedProductId: d.productId ?? null,
         payload: { category: category.slug, ...d.formData },
         isDemo: d.isDemo,
       });
+
+      const dispatch = {
+        executed: multiDispatch.executedCount > 0,
+        mode: multiDispatch.primaryMode,
+        redirectUrl: multiDispatch.redirectUrl,
+        message: multiDispatch.message,
+        executedCount: multiDispatch.executedCount,
+        automatedProposalsCount: multiDispatch.automatedProposalsCount,
+        providers: multiDispatch.providers,
+      };
 
       // Notificar cliente se autenticado e notificar consultor atribuído
       if (session?.userId) {
         await sendConsentAwareNotification(client, {
           recipientProfileId: session.userId,
+          organizationId: orgId,
           eventType: 'quote_received',
           title: `Cotação ${protocolNumber} recebida`,
           body: `Sua solicitação de ${category.name} foi registrada (${dispatch.mode}). Acompanhe o andamento no Meu Painel de Proteção.`,
           linkUrl: '/cliente',
           requestedChannels: ['in_app', 'email', 'whatsapp'],
+          dedupKeyBase: `quote:${quoteRequestId}:customer`,
           isDemo: d.isDemo,
         });
       }
       if (assignedSeller?.profile_id) {
         await sendConsentAwareNotification(client, {
           recipientProfileId: assignedSeller.profile_id,
+          organizationId: orgId,
           eventType: 'new_lead_assigned',
           title: `Nova cotação ${protocolNumber} — ${category.name}`,
           body: `Cliente ${d.fullName} solicitou cotação. Lead ${deduplicated ? 'atualizado (deduplicado)' : 'criado'} no CRM.`,
           linkUrl: '/vendedor',
           requestedChannels: ['in_app'],
+          dedupKeyBase: `quote:${quoteRequestId}:seller`,
           isDemo: d.isDemo,
         });
       }
@@ -371,7 +401,14 @@ export async function POST(request: Request) {
         action: 'quote.created',
         entityType: 'quote_request',
         entityId: quoteRequestId,
-        newState: { protocolNumber, category: category.slug, modality: dispatch.mode, deduplicated },
+        newState: {
+          protocolNumber,
+          category: category.slug,
+          modality: dispatch.mode,
+          providersConsulted: dispatch.executedCount,
+          automatedProposalsCount: dispatch.automatedProposalsCount,
+          deduplicated,
+        },
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });

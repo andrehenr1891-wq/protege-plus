@@ -7,19 +7,26 @@ import { Menu, X, LogOut, ShieldCheck, LayoutDashboard, Building2, UserCheck, Br
 import type { SessionUser } from '@/lib/auth';
 
 const PUBLIC_NAV = [
-  { href: '/produtos', label: 'Produtos' },
+  { href: '/seguros', label: 'Seguros' },
+  { href: '/consorcios', label: 'Consórcios' },
   { href: '/cotacao', label: 'Cotação' },
   { href: '/comparador', label: 'Comparador' },
-  { href: '/consorcios/simulador', label: 'Simulador' },
-  { href: '/parceiros-autorizados', label: 'Parceiros' },
-  { href: '/educacao', label: 'Educação' },
+  { href: '/seja-parceiro', label: 'Seja Parceiro' },
+  { href: '/faq', label: 'FAQ' },
+  { href: '/contato', label: 'Contato' },
 ];
 
 function getPortalTarget(role: SessionUser['role']): { href: string; label: string; icon: typeof LayoutDashboard } {
   switch (role) {
     case 'super_admin':
     case 'admin':
-      return { href: '/admin', label: 'Super Admin', icon: LayoutDashboard };
+      return { href: '/admin', label: 'Administração', icon: LayoutDashboard };
+    case 'commercial_manager':
+      return { href: '/admin', label: 'Gerência CRM', icon: LayoutDashboard };
+    case 'finance':
+      return { href: '/admin?tab=comissoes', label: 'Financeiro', icon: LayoutDashboard };
+    case 'support':
+      return { href: '/admin?tab=compliance', label: 'Atendimento', icon: LayoutDashboard };
     case 'partner_admin':
     case 'partner_agent':
       return { href: '/parceiro', label: 'Portal Parceiro', icon: Building2 };

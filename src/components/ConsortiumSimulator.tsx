@@ -101,7 +101,39 @@ export function ConsortiumSimulator() {
   }
 
   useEffect(() => {
-    runSimulation();
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/consortium/simulate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            segment,
+            creditValueReais,
+            termMonths,
+            includeInsurance,
+            bidPercent,
+            embeddedBidPercent,
+          }),
+        });
+        const data = await res.json();
+        if (!active) return;
+        if (res.ok) {
+          setComparisons(data.comparisons || []);
+          setLegalNotice(data.legalNotice || '');
+          setDatabaseConnected(data.databaseConnected !== false);
+        } else {
+          setSimError(data?.error || 'Não foi possível calcular a simulação.');
+        }
+      } catch {
+        if (active) setSimError('Erro de conexão ao recalcular simulação.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

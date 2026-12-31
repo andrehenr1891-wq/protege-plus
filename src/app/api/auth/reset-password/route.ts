@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { generateSecureToken, hashPassword, hashToken } from '@/lib/crypto';
 import { extractRequestMeta, recordAuditLog } from '@/lib/auth';
+import { checkRateLimit } from '@/lib/rate-limit';
+import { sendTransactionalEmail } from '@/lib/mailer';
 
 const requestSchema = z.object({
   email: z.string().email('Informe um e-mail válido').transform((v) => v.toLowerCase().trim()),
@@ -18,16 +20,25 @@ export async function POST(request: Request) {
     return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
   }
   try {
+    const meta = extractRequestMeta(request);
+    const rl = await checkRateLimit({
+      key: `reset-pwd:ip:${meta.ipAddress || 'unknown'}`,
+      limit: 10,
+      windowSeconds: 300,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json({ error: 'Limite de solicitações de recuperação atingido.' }, { status: 429 });
+    }
+
     const parsed = requestSchema.safeParse(await request.json());
     if (!parsed.success) {
       return NextResponse.json({ error: 'E-mail inválido.' }, { status: 400 });
     }
     const { email } = parsed.data;
-    const meta = extractRequestMeta(request);
 
     const tokenResult = await withSystemContext(async (client) => {
-      const { rows } = await client.query<{ id: string; organization_id: string }>(
-        `SELECT au.id, p.organization_id FROM public.auth_users au JOIN public.profiles p ON p.id = au.id WHERE LOWER(au.email) = $1 AND au.active = TRUE LIMIT 1`,
+      const { rows } = await client.query<{ id: string; organization_id: string; full_name: string }>(
+        `SELECT au.id, p.organization_id, p.full_name FROM public.auth_users au JOIN public.profiles p ON p.id = au.id WHERE LOWER(au.email) = $1 AND au.active = TRUE LIMIT 1`,
         [email]
       );
       if (rows.length === 0) return null;
@@ -40,29 +51,55 @@ export async function POST(request: Request) {
         `INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
         [userId, tokenHash, expiresAt]
       );
+
+      const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://protege-plus-seven.vercel.app';
+      const mailRes = await sendTransactionalEmail({
+        to: email,
+        subject: 'Recuperação de senha — PROTEGE+',
+        text: `Olá ${rows[0].full_name},\n\nRecebemos uma solicitação de redefinição de senha para sua conta PROTEGE+.\n\nCódigo de recuperação (válido por 60 minutos): ${rawToken}\nAcesse: ${appUrl}/recuperar-senha\n\nSe não foi você, ignore este e-mail.`,
+      });
+
+      await client.query(
+        `INSERT INTO public.notification_queue
+         (organization_id, dedup_key, recipient_profile_id, recipient_address, channel, event_type, subject, body, status, attempts, provider_message_id, last_error, sent_at)
+         VALUES ($1,$2,$3,$4,'email','password_reset','Recuperação de senha — PROTEGE+','Instruções de recuperação enviadas.',$5,1,$6,$7,$8)
+         ON CONFLICT (dedup_key) DO NOTHING`,
+        [
+          rows[0].organization_id,
+          `pwd-reset:${userId}:${Date.now()}`,
+          userId,
+          email,
+          mailRes.status === 'sent' ? 'delivered' : mailRes.status,
+          mailRes.messageId,
+          mailRes.error,
+          mailRes.status === 'sent' ? new Date() : null,
+        ]
+      );
+
       await recordAuditLog(client, {
         actorProfileId: userId,
         organizationId: rows[0].organization_id,
         action: 'auth.password_reset_requested',
         entityType: 'auth_user',
         entityId: userId,
+        newState: { emailDeliveryStatus: mailRes.status, provider: mailRes.provider },
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
 
-      return rawToken;
+      return { rawToken, deliveryStatus: mailRes.status };
     });
 
     const isLocalHomolog =
       !process.env.VERCEL &&
       Boolean(process.env.NEXT_PUBLIC_APP_URL?.startsWith('http://localhost'));
 
-    // Em ambiente local de homologação sem SMTP configurado, retornamos devResetToken; em produção HTTPS envia exclusivamente por e-mail.
     return NextResponse.json({
       ok: true,
       message:
         'Se o e-mail estiver cadastrado, enviamos instruções de recuperação com validade de 60 minutos.',
-      ...(isLocalHomolog && tokenResult ? { devResetToken: tokenResult } : {}),
+      emailProviderStatus: tokenResult?.deliveryStatus ?? 'processed',
+      ...(isLocalHomolog && tokenResult?.rawToken ? { devResetToken: tokenResult.rawToken } : {}),
     });
   } catch (err) {
     console.error('[api/auth/reset-password POST]', err);

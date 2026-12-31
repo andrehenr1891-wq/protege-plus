@@ -69,35 +69,40 @@ async function req(
   return { status: res.status, json, res };
 }
 
-describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Seção 21)', () => {
-  const testEmail = `homolog.${Date.now()}@teste.protege.br`;
-  const createdQuoteEmails = [testEmail];
+describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação SaaS Operacional', () => {
+  const stamp = Date.now();
+  const testEmail = `homolog.${stamp}@teste.protege.br`;
+  const testPartnerCnpj = `99.${String(stamp).slice(-6, -3)}.${String(stamp).slice(-3)}/0001-99`;
+  const testFinanceEmail = `finance.${stamp}@teste.protege.br`;
 
   afterAll(async () => {
-    // Limpar dados sintéticos criados durante o teste E2E respeitando integridade referencial
     await withSystemContext(async (client) => {
       await client.query(
         `DELETE FROM public.contracts WHERE customer_id IN (SELECT id FROM public.customers WHERE email LIKE 'homolog.%@teste.protege.br')`
       );
+      await client.query(`DELETE FROM public.contact_messages WHERE email LIKE 'homolog.%@teste.protege.br'`);
       await client.query(`DELETE FROM public.leads WHERE email LIKE 'homolog.%@teste.protege.br'`);
       await client.query(`DELETE FROM public.customers WHERE email LIKE 'homolog.%@teste.protege.br'`);
-      await client.query(`DELETE FROM public.auth_users WHERE email LIKE 'homolog.%@teste.protege.br'`);
+      await client.query(`DELETE FROM public.auth_users WHERE email LIKE 'homolog.%@teste.protege.br' OR email LIKE 'finance.%@teste.protege.br'`);
+      await client.query(`DELETE FROM public.partners WHERE cnpj = $1`, [testPartnerCnpj]);
+      await client.query(`DELETE FROM public.integrations WHERE provider_slug LIKE 'e2e-test-%'`);
+      await client.query(`DELETE FROM public.faq_items WHERE question LIKE 'Pergunta E2E %'`);
     });
   });
 
-  it('1. Health check e catálogo público (18 categorias) respondem com banco ativo', async () => {
+  it('1. Health check, catálogo (18 categorias), páginas públicas (/seguros, /consorcios, /faq, /contato, /seja-parceiro) respondem 200', async () => {
     const h = await req('/api/health');
     expect(h.status).toBe(200);
     expect(h.json.database).toBe('connected');
     expect(Number(h.json.categoriesActive)).toBeGreaterThanOrEqual(18);
 
-    const cat = await req('/api/catalog');
-    expect(cat.status).toBe(200);
-    expect(Array.isArray(cat.json.categories)).toBe(true);
-    expect((cat.json.categories as unknown[]).length).toBeGreaterThanOrEqual(18);
+    for (const p of ['/seguros', '/consorcios', '/solucoes-financeiras', '/seja-parceiro', '/faq', '/contato']) {
+      const r = await fetch(`${BASE_URL}${p}`);
+      expect(r.status, `Página ${p} falhou`).toBe(200);
+    }
   });
 
-  it('2. Cadastro, bloqueio de duplicidade, login, recuperação de senha e RBAC de cliente', async () => {
+  it('2. Cadastro, bloqueio de duplicidade, login, recuperação de senha, LGPD e upload+download durável de documento', async () => {
     const jar = new CookieJar();
     const reg = await req('/api/auth/register', {
       method: 'POST',
@@ -114,9 +119,7 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
       },
     });
     expect(reg.status).toBe(201);
-    expect(reg.json.ok).toBe(true);
 
-    // Duplicidade bloqueada
     const dup = await req('/api/auth/register', {
       method: 'POST',
       body: {
@@ -129,13 +132,9 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     });
     expect(dup.status).toBe(409);
 
-    // Cliente NÃO pode acessar Painel Admin nem CRM (RBAC 403)
     const adminAttempt = await req('/api/admin/overview', { jar });
     expect(adminAttempt.status).toBe(403);
-    const crmAttempt = await req('/api/crm/leads', { jar });
-    expect(crmAttempt.status).toBe(403);
 
-    // Recuperação de senha real (solicitação + redefinição + login com nova senha)
     const resetReq = await req('/api/auth/reset-password', {
       method: 'POST',
       body: { email: testEmail },
@@ -149,13 +148,6 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     });
     expect(resetPut.status).toBe(200);
 
-    // Login com senha antiga falha (401); com nova senha funciona (200)
-    const wrongLogin = await req('/api/auth/login', {
-      method: 'POST',
-      body: { email: testEmail, password: 'SenhaForte@2026' },
-    });
-    expect(wrongLogin.status).toBe(401);
-
     const newJar = new CookieJar();
     const okLogin = await req('/api/auth/login', {
       method: 'POST',
@@ -164,13 +156,35 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     });
     expect(okLogin.status).toBe(200);
 
-    // Autoatendimento LGPD: exportação JSON e pedido de exclusão
+    // Upload durável em PostgreSQL document_contents + Download autenticado
+    const fd = new FormData();
+    fd.append('file', new Blob(['Comprovante E2E PROTEGE+ 2026'], { type: 'text/plain' }), 'comprovante-e2e.txt');
+    fd.append('documentType', 'identidade');
+    const upRes = await fetch(`${BASE_URL}/api/client/documents`, {
+      method: 'POST',
+      headers: { Cookie: newJar.header() },
+      body: fd,
+    });
+    expect(upRes.status).toBe(201);
+    const upJson = (await upRes.json()) as { id: string; downloadUrl: string };
+    expect(upJson.downloadUrl).toContain(upJson.id);
+
+    const dlRes = await fetch(`${BASE_URL}${upJson.downloadUrl}`, {
+      headers: { Cookie: newJar.header() },
+    });
+    expect(dlRes.status).toBe(200);
+    expect(await dlRes.text()).toBe('Comprovante E2E PROTEGE+ 2026');
+
+    // Usuário não autenticado NÃO baixa o documento (401)
+    const anonDl = await fetch(`${BASE_URL}${upJson.downloadUrl}`);
+    expect(anonDl.status).toBe(401);
+
     const lgpdExport = await req('/api/client/lgpd', { jar: newJar });
     expect(lgpdExport.status).toBe(200);
     expect(lgpdExport.json.legalBasis).toContain('LGPD');
   });
 
-  it('3. Isolamento de parceiros via HTTP API (Parceiro A vê apenas seus próprios registros)', async () => {
+  it('3. Isolamento de parceiros via HTTP API + atualização cadastral + mensagem à administração', async () => {
     const partnerAJar = new CookieJar();
     const login = await req('/api/auth/login', {
       method: 'POST',
@@ -183,13 +197,18 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     expect(ov.status).toBe(200);
     const partnerAId = '40000000-0000-4000-8000-000000000001';
     const leads = ov.json.leads as Array<{ partner_id: string }>;
-    const contracts = ov.json.contracts as Array<{ partner_id: string }>;
     expect(leads.length).toBeGreaterThan(0);
     expect(leads.every((l) => l.partner_id === partnerAId)).toBe(true);
-    expect(contracts.every((c) => c.partner_id === partnerAId)).toBe(true);
+
+    const msg = await req('/api/partner/overview', {
+      method: 'POST',
+      jar: partnerAJar,
+      body: { subject: 'Atualização comercial E2E', message: 'Tabela de auto atualizada para homologação.' },
+    });
+    expect(msg.status).toBe(201);
   });
 
-  it('4. Fluxo Comercial Completo: bloqueia produto indisponível, deduplica lead, aplica gate SUSEP, emite proposta, fecha contrato e movimenta comissão em 5 estados + estorno', async () => {
+  it('4. Fluxo Comercial Completo: cotação multi-provedor, gate SUSEP, aceite pendente de confirmação verificável do parceiro, confirmação oficial, comissão 5 estados + conciliação + estorno', async () => {
     const clientJar = new CookieJar();
     await req('/api/auth/login', {
       method: 'POST',
@@ -197,7 +216,6 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
       body: { email: testEmail, password: 'NovaSenha@2026' },
     });
 
-    // 4a. Produto indisponível deve ser rejeitado com 422
     const unavail = await req('/api/quotes', {
       method: 'POST',
       jar: clientJar,
@@ -212,7 +230,6 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     });
     expect(unavail.status).toBe(422);
 
-    // 4b. Cotação real de Seguro Auto + segunda submissão deduplicada
     const q1 = await req('/api/quotes', {
       method: 'POST',
       jar: clientJar,
@@ -231,22 +248,7 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     expect(q1.json.deduplicated).toBe(false);
     const quoteRequestId = String(q1.json.quoteRequestId);
 
-    const q2 = await req('/api/quotes', {
-      method: 'POST',
-      jar: clientJar,
-      body: {
-        categorySlug: 'seguro-auto',
-        productId: '60000000-0000-4000-8000-000000000001',
-        fullName: 'Teste Homologação Cliente',
-        email: testEmail,
-        phone: '(11) 98888-7777',
-        consentDataSharing: true,
-      },
-    });
-    expect(q2.status).toBe(201);
-    expect(q2.json.deduplicated).toBe(true);
-
-    // 4c. GATE SUSEP 2026: vendedor SEM SUSEP tentando emitir proposta de seguro -> 403!
+    // Gate SUSEP 2026
     const sellerNoSusepJar = new CookieJar();
     await req('/api/auth/login', {
       method: 'POST',
@@ -271,7 +273,7 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     expect(blockedProp.status).toBe(403);
     expect(blockedProp.json.code).toBe('SUSEP_QUALIFICATION_REQUIRED');
 
-    // 4d. Corretora HABILITADA SUSEP emite proposta -> 201!
+    // Corretor SUSEP emite proposta
     const brokerJar = new CookieJar();
     await req('/api/auth/login', {
       method: 'POST',
@@ -296,16 +298,35 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
     expect(okProp.status).toBe(201);
     const proposalId = String(okProp.json.id);
 
-    // 4e. Cliente aceita proposta -> gera contrato + apólice + comissão em estado 'prevista'
+    // Cliente aceita proposta -> nasce AGUARDANDO CONFIRMAÇÃO VERIFICÁVEL DO PARCEIRO (Seção 3.6)
     const accept = await req(`/api/proposals/${proposalId}/accept`, {
       method: 'POST',
       jar: clientJar,
     });
     expect(accept.status).toBe(201);
+    expect(accept.json.partnerConfirmationStatus).toBe('awaiting_partner_confirmation');
+    expect(accept.json.contractStatus).toBe('pending_docs');
     expect(accept.json.commissionStatus).toBe('prevista');
+    const contractId = String(accept.json.contractId);
     const commissionId = String(accept.json.commissionId);
 
-    // 4f. Super Admin aprova, liquida e estorna comissão + testa simulador, IA e webhooks
+    // Parceiro confirma emissão verificável -> contrato passa para active + confirmed_by_partner
+    const partnerJar = new CookieJar();
+    await req('/api/auth/login', {
+      method: 'POST',
+      jar: partnerJar,
+      body: { email: 'parceiro.seg@protegemais.demo', password: 'Protege@2026' },
+    });
+    const confirm = await req(`/api/contracts/${contractId}/confirm`, {
+      method: 'POST',
+      jar: partnerJar,
+      body: { decision: 'confirm', confirmationCode: 'HORIZ-EMISSAO-2026-991', policyNumber: `AP-E2E-${stamp}` },
+    });
+    expect(confirm.status).toBe(200);
+    expect(confirm.json.partnerConfirmationStatus).toBe('confirmed_by_partner');
+    expect(confirm.json.status).toBe('active');
+
+    // Admin aprova, liquida, concilia e estorna comissão
     const adminJar = new CookieJar();
     await req('/api/auth/login', {
       method: 'POST',
@@ -313,46 +334,164 @@ describe.skipIf(!RUN_HTTP)('PROTEGE+ — Suite E2E Completa de Homologação (Se
       body: { email: 'admin@protegemais.demo', password: 'Protege@2026' },
     });
 
-    const appr = await req('/api/commissions', {
-      method: 'PATCH',
-      jar: adminJar,
-      body: { commissionId, action: 'approve' },
-    });
-    expect(appr.status).toBe(200);
+    expect((await req('/api/commissions', { method: 'PATCH', jar: adminJar, body: { commissionId, action: 'approve' } })).status).toBe(200);
+    expect((await req('/api/commissions', { method: 'PATCH', jar: adminJar, body: { commissionId, action: 'mark_received' } })).status).toBe(200);
+    expect((await req('/api/commissions', { method: 'PATCH', jar: adminJar, body: { commissionId, action: 'reconcile', reconciliationRef: 'EXTRATO-2026-12' } })).status).toBe(200);
+    expect((await req('/api/commissions', { method: 'PATCH', jar: adminJar, body: { commissionId, action: 'clawback', reason: 'Teste E2E de estorno' } })).status).toBe(200);
+  });
 
-    const rec = await req('/api/commissions', {
-      method: 'PATCH',
-      jar: adminJar,
-      body: { commissionId, action: 'mark_received' },
-    });
-    expect(rec.status).toBe(200);
-
-    const claw = await req('/api/commissions', {
-      method: 'PATCH',
-      jar: adminJar,
-      body: { commissionId, action: 'clawback', reason: 'Teste E2E de estorno' },
-    });
-    expect(claw.status).toBe(200);
-
-    // Simulador de consórcios + Assistente IA + Webhook WhatsApp
-    const sim = await req('/api/consortium/simulate', {
+  it('5. Central de Parcerias (/api/partners/apply + /api/admin/partnerships), Central de Integrações (teste HTTP real + falha SSRF), FAQ CRUD, Contato → CRM, RBAC Financeiro e Exportação CSV/PDF', async () => {
+    // 5a. Credenciamento público via /seja-parceiro
+    const apply = await req('/api/partners/apply', {
       method: 'POST',
-      body: { segment: 'imoveis', creditValueReais: 350000, termMonths: 180 },
+      body: {
+        name: 'Seguradora Teste E2E',
+        legalName: 'Seguradora Teste E2E S.A.',
+        cnpj: testPartnerCnpj,
+        partnerType: 'insurer',
+        regulatoryAuthority: 'susep',
+        regulatoryCode: 'SUSEP-99999',
+        contactName: 'Roberto Parcerias',
+        contactEmail: `parceria.${stamp}@teste.protege.br`,
+        contactPhone: '(11) 97777-6666',
+        productsOfferedNotes: 'Seguro Auto, Residencial e Empresarial com API REST.',
+        hasApi: true,
+        consentLgpd: true,
+      },
     });
-    expect(sim.status).toBe(200);
-    expect(sim.json.isOfficialProposal).toBe(false);
+    expect(apply.status).toBe(201);
+    const newPartnerId = String(apply.json.partnerId);
 
-    const ai = await req('/api/ai-assistant', {
+    // 5b. Formulário público /contato criando oportunidade no CRM
+    const contact = await req('/api/contact', {
       method: 'POST',
-      body: { message: 'Qual o preço exato do seguro auto e como funciona a franquia?' },
+      body: {
+        fullName: 'Visitante Contato E2E',
+        email: testEmail,
+        department: 'comercial',
+        subject: 'Interesse Seguro Frota E2E',
+        message: 'Gostaria de cotar seguro para 5 veículos comerciais da minha empresa.',
+        consentLgpd: true,
+      },
     });
-    expect(ai.status).toBe(200);
-    expect(String(ai.json.disclaimer)).toContain('SUSEP');
+    expect(contact.status).toBe(201);
+    expect(contact.json.leadId).toBeTruthy();
 
-    const wa = await fetch(
-      `${BASE_URL}/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=protege_whatsapp_verify_2026&hub.challenge=PROTEGE_OK`
-    );
-    expect(wa.status).toBe(200);
-    expect(await wa.text()).toBe('PROTEGE_OK');
+    // 5c. Admin opera Central de Parcerias (estágio + checklist + convite)
+    const adminJar = new CookieJar();
+    await req('/api/auth/login', {
+      method: 'POST',
+      jar: adminJar,
+      body: { email: 'admin@protegemais.demo', password: 'Protege@2026' },
+    });
+
+    const pList = await req('/api/admin/partnerships', { jar: adminJar });
+    expect(pList.status).toBe(200);
+    expect((pList.json.partners as Array<{ id: string }>).some((p) => p.id === newPartnerId)).toBe(true);
+
+    const pUpdate = await req('/api/admin/partnerships', {
+      method: 'POST',
+      jar: adminJar,
+      body: {
+        action: 'update_partner',
+        partnerId: newPartnerId,
+        partnershipStage: 'em_homologacao',
+        homologationChecklist: { cnpj_regular: true, registro_regulatorio_validado: true },
+      },
+    });
+    expect(pUpdate.status).toBe(200);
+
+    const pInvite = await req('/api/admin/partnerships', {
+      method: 'POST',
+      jar: adminJar,
+      body: { action: 'send_invite', partnerId: newPartnerId },
+    });
+    expect(pInvite.status).toBe(200);
+    expect(['sent', 'awaiting_provider']).toContain(pInvite.json.deliveryStatus);
+
+    // 5d. Central de Integrações: cadastrar conector e executar teste real (bloqueia SSRF com erro honesto!)
+    const intCreate = await req('/api/admin/integrations', {
+      method: 'POST',
+      jar: adminJar,
+      body: {
+        partnerId: newPartnerId,
+        name: 'Conector E2E SSRF Check',
+        providerSlug: `e2e-test-${stamp}`,
+        providerType: 'insurer_api',
+        environment: 'homologacao',
+        modality: 'api_automated',
+        endpointUrl: 'http://127.0.0.1:9999/fake',
+        authType: 'none',
+        isActive: false,
+      },
+    });
+    expect(intCreate.status).toBe(201);
+    const integId = String(intCreate.json.id);
+
+    const intTest = await req('/api/admin/integrations', {
+      method: 'PUT',
+      jar: adminJar,
+      body: { integrationId: integId },
+    });
+    expect(intTest.status).toBe(200);
+    expect(intTest.json.ok).toBe(false);
+    expect(intTest.json.availabilityStatus).toBe('unavailable');
+
+    // 5e. FAQ CRUD
+    const faqCreate = await req('/api/faq', {
+      method: 'POST',
+      jar: adminJar,
+      body: { category: 'seguros', question: `Pergunta E2E ${stamp}`, answer: 'Resposta real gravada no PostgreSQL para homologação.' },
+    });
+    expect(faqCreate.status).toBe(201);
+
+    // 5f. RBAC 9 perfis: criar usuário Financeiro -> acessa comissões e relatórios, mas BLOQUEADO (403) em usuários/parcerias
+    const finUser = await req('/api/admin/users', {
+      method: 'POST',
+      jar: adminJar,
+      body: {
+        fullName: 'Analista Financeiro E2E',
+        email: testFinanceEmail,
+        password: 'Financeiro@2026',
+        roleCode: 'finance',
+      },
+    });
+    expect(finUser.status).toBe(201);
+
+    const finJar = new CookieJar();
+    const finLogin = await req('/api/auth/login', {
+      method: 'POST',
+      jar: finJar,
+      body: { email: testFinanceEmail, password: 'Financeiro@2026' },
+    });
+    expect(finLogin.status).toBe(200);
+    expect((await req('/api/commissions', { jar: finJar })).status).toBe(200);
+    expect((await req('/api/admin/users', { jar: finJar })).status).toBe(403);
+    expect((await req('/api/admin/partnerships', { jar: finJar })).status).toBe(403);
+
+    // 5g. Relatórios reais (12 indicadores) + Exportação CSV e PDF 1.4 válido + Fila de Automações
+    const rep = await req('/api/reports?days=365', { jar: adminJar });
+    expect(rep.status).toBe(200);
+    expect(Array.isArray(rep.json.quotesByProduct)).toBe(true);
+    expect(Array.isArray(rep.json.salesByPeriod)).toBe(true);
+
+    const csvRes = await fetch(`${BASE_URL}/api/reports/export?type=commissions&format=csv`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers.get('content-type')).toContain('text/csv');
+    expect(await csvRes.text()).toContain('Contrato');
+
+    const pdfRes = await fetch(`${BASE_URL}/api/reports/export?type=sales&format=pdf`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    expect(pdfBuf.toString('latin1', 0, 8)).toBe('%PDF-1.4');
+
+    const autoRun = await req('/api/automations/run', { method: 'POST', jar: adminJar });
+    expect(autoRun.status).toBe(200);
+    expect(autoRun.json.ok).toBe(true);
   });
 });

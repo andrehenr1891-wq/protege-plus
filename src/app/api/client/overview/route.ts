@@ -48,114 +48,99 @@ export async function GET() {
       const profile = profileRes.rows[0] ?? null;
       const customerId = profile?.customer_id ?? session.customerId;
 
-      const [
-        quotes,
-        proposals,
-        contracts,
-        policies,
-        consortiums,
-        documents,
-        reminders,
-        tickets,
-        conversations,
-        notifications,
-        referrals,
-        consents,
-      ] = await Promise.all([
-        client.query(
-          `SELECT qr.*, pc.name AS category_name, pc.segment, pr.name AS product_name, pt.name AS partner_name
-           FROM public.quote_requests qr
-           JOIN public.product_categories pc ON pc.id = qr.product_category_id
-           LEFT JOIN public.products pr ON pr.id = qr.product_id
-           LEFT JOIN public.partners pt ON pt.id = qr.partner_id
-           WHERE ($1::uuid IS NULL OR qr.customer_id = $1::uuid)
-           ORDER BY qr.created_at DESC LIMIT 50`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT p.*, qr.protocol_number, pr.name AS product_name, pt.name AS partner_name,
-                  ins.name AS insurer_name, ca.name AS consortium_admin_name, pc.segment,
-                  bp.full_name AS broker_name, bp.susep_code AS broker_susep_code
-           FROM public.proposals p
-           JOIN public.quote_requests qr ON qr.id = p.quote_request_id
-           JOIN public.products pr ON pr.id = p.product_id
-           JOIN public.product_categories pc ON pc.id = pr.category_id
-           JOIN public.partners pt ON pt.id = p.partner_id
-           LEFT JOIN public.insurers ins ON ins.id = p.insurer_id
-           LEFT JOIN public.consortium_administrators ca ON ca.id = p.consortium_administrator_id
-           LEFT JOIN public.profiles bp ON bp.id = p.responsible_broker_profile_id
-           WHERE ($1::uuid IS NULL OR qr.customer_id = $1::uuid)
-           ORDER BY p.created_at DESC LIMIT 50`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT ct.*, pr.name AS product_name, pt.name AS partner_name
-           FROM public.contracts ct
-           JOIN public.products pr ON pr.id = ct.product_id
-           JOIN public.partners pt ON pt.id = ct.partner_id
-           WHERE ($1::uuid IS NULL OR ct.customer_id = $1::uuid)
-           ORDER BY ct.created_at DESC LIMIT 50`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT prc.*, ins.name AS insurer_name, ins.assistance_phone, ins.claims_portal_url, ct.contract_number
-           FROM public.policy_records prc
-           JOIN public.contracts ct ON ct.id = prc.contract_id
-           JOIN public.insurers ins ON ins.id = prc.insurer_id
-           WHERE ($1::uuid IS NULL OR ct.customer_id = $1::uuid)
-           ORDER BY prc.ends_at ASC`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT cr.*, ca.name AS administrator_name, ca.bcb_authorization_code, ct.contract_number
-           FROM public.consortium_records cr
-           JOIN public.contracts ct ON ct.id = cr.contract_id
-           JOIN public.consortium_administrators ca ON ca.id = cr.consortium_administrator_id
-           WHERE ($1::uuid IS NULL OR ct.customer_id = $1::uuid)
-           ORDER BY cr.created_at DESC`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT * FROM public.documents WHERE ($1::uuid IS NULL OR customer_id = $1::uuid) ORDER BY created_at DESC LIMIT 50`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT rr.*, prc.policy_number, prc.insured_asset_description
-           FROM public.renewal_reminders rr
-           LEFT JOIN public.policy_records prc ON prc.id = rr.policy_record_id
-           WHERE ($1::uuid IS NULL OR rr.customer_id = $1::uuid)
-           ORDER BY rr.policy_end_date ASC`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT * FROM public.support_tickets WHERE ($1::uuid IS NULL OR customer_id = $1::uuid) ORDER BY created_at DESC LIMIT 30`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT cv.*,
-                  COALESCE(
-                    (SELECT json_agg(json_build_object('id', m.id, 'sender_type', m.sender_type, 'content', m.content, 'created_at', m.created_at) ORDER BY m.created_at ASC)
-                     FROM public.messages m WHERE m.conversation_id = cv.id),
-                    '[]'::json
-                  ) AS messages
-           FROM public.conversations cv
-           WHERE ($1::uuid IS NULL OR cv.customer_id = $1::uuid)
-           ORDER BY cv.last_message_at DESC LIMIT 15`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT * FROM public.notifications WHERE recipient_profile_id = $1 ORDER BY created_at DESC LIMIT 30`,
-          [session.userId]
-        ),
-        client.query(
-          `SELECT * FROM public.referrals WHERE ($1::uuid IS NULL OR referrer_customer_id = $1::uuid) ORDER BY created_at DESC LIMIT 30`,
-          [customerId]
-        ),
-        client.query(
-          `SELECT * FROM public.consent_records WHERE profile_id = $1 ORDER BY granted_at DESC LIMIT 30`,
-          [session.userId]
-        ),
-      ]);
+      const quotes = await client.query(
+        `SELECT qr.*, pc.name AS category_name, pc.segment, pr.name AS product_name, pt.name AS partner_name
+         FROM public.quote_requests qr
+         JOIN public.product_categories pc ON pc.id = qr.product_category_id
+         LEFT JOIN public.products pr ON pr.id = qr.product_id
+         LEFT JOIN public.partners pt ON pt.id = qr.partner_id
+         WHERE ($1::uuid IS NULL OR qr.customer_id = $1::uuid)
+         ORDER BY qr.created_at DESC LIMIT 50`,
+        [customerId]
+      );
+      const proposals = await client.query(
+        `SELECT p.*, qr.protocol_number, pr.name AS product_name, pt.name AS partner_name,
+                ins.name AS insurer_name, ca.name AS consortium_admin_name, pc.segment,
+                bp.full_name AS broker_name, bp.susep_code AS broker_susep_code
+         FROM public.proposals p
+         JOIN public.quote_requests qr ON qr.id = p.quote_request_id
+         JOIN public.products pr ON pr.id = p.product_id
+         JOIN public.product_categories pc ON pc.id = pr.category_id
+         JOIN public.partners pt ON pt.id = p.partner_id
+         LEFT JOIN public.insurers ins ON ins.id = p.insurer_id
+         LEFT JOIN public.consortium_administrators ca ON ca.id = p.consortium_administrator_id
+         LEFT JOIN public.profiles bp ON bp.id = p.responsible_broker_profile_id
+         WHERE ($1::uuid IS NULL OR qr.customer_id = $1::uuid)
+         ORDER BY p.created_at DESC LIMIT 50`,
+        [customerId]
+      );
+      const contracts = await client.query(
+        `SELECT ct.*, pr.name AS product_name, pt.name AS partner_name
+         FROM public.contracts ct
+         JOIN public.products pr ON pr.id = ct.product_id
+         JOIN public.partners pt ON pt.id = ct.partner_id
+         WHERE ($1::uuid IS NULL OR ct.customer_id = $1::uuid)
+         ORDER BY ct.created_at DESC LIMIT 50`,
+        [customerId]
+      );
+      const policies = await client.query(
+        `SELECT prc.*, ins.name AS insurer_name, ins.assistance_phone, ins.claims_portal_url, ct.contract_number, ct.partner_confirmation_status
+         FROM public.policy_records prc
+         JOIN public.contracts ct ON ct.id = prc.contract_id
+         JOIN public.insurers ins ON ins.id = prc.insurer_id
+         WHERE ($1::uuid IS NULL OR ct.customer_id = $1::uuid)
+         ORDER BY prc.ends_at ASC`,
+        [customerId]
+      );
+      const consortiums = await client.query(
+        `SELECT cr.*, ca.name AS administrator_name, ca.bcb_authorization_code, ct.contract_number, ct.partner_confirmation_status
+         FROM public.consortium_records cr
+         JOIN public.contracts ct ON ct.id = cr.contract_id
+         JOIN public.consortium_administrators ca ON ca.id = cr.consortium_administrator_id
+         WHERE ($1::uuid IS NULL OR ct.customer_id = $1::uuid)
+         ORDER BY cr.created_at DESC`,
+        [customerId]
+      );
+      const documents = await client.query(
+        `SELECT * FROM public.documents WHERE ($1::uuid IS NULL OR customer_id = $1::uuid) ORDER BY created_at DESC LIMIT 50`,
+        [customerId]
+      );
+      const reminders = await client.query(
+        `SELECT rr.*, prc.policy_number, prc.insured_asset_description
+         FROM public.renewal_reminders rr
+         LEFT JOIN public.policy_records prc ON prc.id = rr.policy_record_id
+         WHERE ($1::uuid IS NULL OR rr.customer_id = $1::uuid)
+         ORDER BY rr.policy_end_date ASC`,
+        [customerId]
+      );
+      const tickets = await client.query(
+        `SELECT * FROM public.support_tickets WHERE ($1::uuid IS NULL OR customer_id = $1::uuid) ORDER BY created_at DESC LIMIT 30`,
+        [customerId]
+      );
+      const conversations = await client.query(
+        `SELECT cv.*,
+                COALESCE(
+                  (SELECT json_agg(json_build_object('id', m.id, 'sender_type', m.sender_type, 'content', m.content, 'created_at', m.created_at) ORDER BY m.created_at ASC)
+                   FROM public.messages m WHERE m.conversation_id = cv.id),
+                  '[]'::json
+                ) AS messages
+         FROM public.conversations cv
+         WHERE ($1::uuid IS NULL OR cv.customer_id = $1::uuid)
+         ORDER BY cv.last_message_at DESC LIMIT 15`,
+        [customerId]
+      );
+      const notifications = await client.query(
+        `SELECT * FROM public.notifications WHERE recipient_profile_id = $1 ORDER BY created_at DESC LIMIT 30`,
+        [session.userId]
+      );
+      const referrals = await client.query(
+        `SELECT * FROM public.referrals WHERE ($1::uuid IS NULL OR referrer_customer_id = $1::uuid) ORDER BY created_at DESC LIMIT 30`,
+        [customerId]
+      );
+      const consents = await client.query(
+        `SELECT * FROM public.consent_records WHERE profile_id = $1 ORDER BY granted_at DESC LIMIT 30`,
+        [session.userId]
+      );
 
       return {
         profile,

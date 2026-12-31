@@ -24,9 +24,26 @@ const VALID_STAGES = [
   'pos_venda',
 ] as const;
 
+const createLeadSchema = z.object({
+  categorySlug: z.string().min(2),
+  fullName: z.string().min(3),
+  email: z.string().email().transform((v) => v.toLowerCase().trim()),
+  phone: z.string().min(8).optional().nullable(),
+  cpfCnpj: z.string().optional().nullable(),
+  customerId: z.string().uuid().optional().nullable(),
+  partnerId: z.string().uuid().optional().nullable(),
+  assignedSellerId: z.string().uuid().optional().nullable(),
+  estimatedValueReais: z.coerce.number().min(0).default(0),
+  priority: z.enum(['baixa', 'media', 'alta', 'urgente']).default('media'),
+  sourceChannel: z.string().max(60).default('crm_manual'),
+  notes: z.string().max(2000).optional().nullable(),
+});
+
 const updateLeadSchema = z.object({
   leadId: z.string().uuid(),
   stage: z.enum(VALID_STAGES).optional(),
+  reactivate: z.boolean().optional(),
+  completeActivityId: z.string().uuid().optional(),
   assignedSellerId: z.string().uuid().optional().nullable(),
   priority: z.enum(['baixa', 'media', 'alta', 'urgente']).optional(),
   lossReason: z.string().max(300).optional().nullable(),
@@ -230,6 +247,25 @@ export async function PATCH(request: Request) {
         );
       }
 
+      if (d.reactivate && prev.stage === 'perdido') {
+        await client.query(
+          `UPDATE public.leads SET stage = 'negociacao', loss_reason = NULL, updated_at = NOW() WHERE id = $1`,
+          [d.leadId]
+        );
+        await client.query(
+          `INSERT INTO public.lead_activities (lead_id, author_profile_id, activity_type, title, description, is_demo)
+           VALUES ($1,$2,'stage_change','Oportunidade reativada (Perdido → Negociação)',$3,$4)`,
+          [d.leadId, session.userId, d.notes ?? 'Reativação comercial registrada no CRM.', prev.is_demo]
+        );
+      }
+
+      if (d.completeActivityId) {
+        await client.query(
+          `UPDATE public.lead_activities SET completed_at = NOW() WHERE id = $1 AND lead_id = $2`,
+          [d.completeActivityId, d.leadId]
+        );
+      }
+
       if (d.activity) {
         await client.query(
           `INSERT INTO public.lead_activities (lead_id, author_profile_id, activity_type, title, description, due_at, is_demo)
@@ -251,11 +287,11 @@ export async function PATCH(request: Request) {
         actorRole: session.role,
         organizationId: session.organizationId,
         partnerId: session.partnerId,
-        action: 'crm.lead_updated',
+        action: d.reactivate ? 'crm.lead_reactivated' : 'crm.lead_updated',
         entityType: 'lead',
         entityId: d.leadId,
         previousState: { stage: prev.stage, assignedSellerId: prev.assigned_seller_id },
-        newState: { stage: d.stage ?? prev.stage, assignedSellerId: d.assignedSellerId ?? prev.assigned_seller_id },
+        newState: { stage: d.reactivate ? 'negociacao' : (d.stage ?? prev.stage), assignedSellerId: d.assignedSellerId ?? prev.assigned_seller_id },
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
@@ -271,5 +307,79 @@ export async function PATCH(request: Request) {
   } catch (err) {
     console.error('[api/crm/leads PATCH]', err);
     return NextResponse.json({ error: 'Erro ao atualizar lead.' }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
+  const session = await getCurrentSession();
+  if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
+  if (!isStaffRole(session.role) && session.role !== 'seller') {
+    return NextResponse.json({ error: 'Sem permissão para criar oportunidades no CRM.' }, { status: 403 });
+  }
+
+  try {
+    const parsed = createLeadSchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Dados da oportunidade inválidos.' },
+        { status: 400 }
+      );
+    }
+    const d = parsed.data;
+    const meta = extractRequestMeta(request);
+
+    const created = await withRlsContext(toRlsContext(session), async (client) => {
+      const catRes = await client.query<{ id: string; slug: string }>(
+        `SELECT id, slug FROM public.product_categories WHERE slug = $1 LIMIT 1`,
+        [d.categorySlug]
+      );
+      if (catRes.rows.length === 0) return { error: 'Categoria não encontrada.', status: 404 } as const;
+
+      const dedupKey = `${d.email}|${catRes.rows[0].slug}|${Date.now()}`;
+      const ins = await client.query<{ id: string }>(
+        `INSERT INTO public.leads
+         (organization_id, customer_id, product_category_id, partner_id, assigned_seller_id, dedup_key, full_name, email, phone, cpf_cnpj, stage, priority, estimated_value_cents, source_channel, notes, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'novo_lead',$11,$12,$13,$14,FALSE)
+         RETURNING id`,
+        [
+          session.organizationId,
+          d.customerId ?? null,
+          catRes.rows[0].id,
+          d.partnerId ?? null,
+          d.assignedSellerId ?? session.sellerId ?? null,
+          dedupKey,
+          d.fullName,
+          d.email,
+          d.phone ?? null,
+          d.cpfCnpj ?? null,
+          d.priority,
+          Math.round(d.estimatedValueReais * 100),
+          d.sourceChannel,
+          d.notes ?? null,
+        ]
+      );
+      await recordAuditLog(client, {
+        actorProfileId: session.userId,
+        actorRole: session.role,
+        organizationId: session.organizationId,
+        action: 'crm.lead_created_manual',
+        entityType: 'lead',
+        entityId: ins.rows[0].id,
+        newState: { fullName: d.fullName, category: d.categorySlug },
+        ipAddress: meta.ipAddress,
+      });
+      return { ok: true, id: ins.rows[0].id };
+    });
+
+    if ('error' in created) {
+      return NextResponse.json({ error: created.error }, { status: created.status });
+    }
+    return NextResponse.json(created, { status: 201 });
+  } catch (err) {
+    console.error('[api/crm/leads POST]', err);
+    return NextResponse.json({ error: 'Erro ao criar oportunidade no CRM.' }, { status: 500 });
   }
 }

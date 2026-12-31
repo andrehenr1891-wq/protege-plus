@@ -42,6 +42,11 @@ interface ProposalItem {
   susep_registration_code: string | null;
   broker_name: string | null;
   broker_susep_code: string | null;
+  origin_type?: string | null;
+  waiting_periods?: string[];
+  contracting_url?: string | null;
+  updated_from_provider_at?: string | null;
+  analysis_status?: string | null;
 }
 
 export function InsuranceComparator({ isAuthenticated }: { isAuthenticated: boolean }) {
@@ -83,7 +88,33 @@ export function InsuranceComparator({ isAuthenticated }: { isAuthenticated: bool
   }
 
   useEffect(() => {
-    loadProposals();
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/proposals');
+        const data = await res.json();
+        if (!active) return;
+        if (!res.ok) {
+          if (data?.code === 'DATABASE_NOT_CONFIGURED') {
+            setDbNotConfigured(true);
+          } else {
+            setLoadError(data?.error || 'Não foi possível carregar as propostas agora.');
+          }
+          setProposals([]);
+          return;
+        }
+        const list: ProposalItem[] = data.proposals || [];
+        setProposals(list);
+        setSelectedIds(list.slice(0, 3).map((p) => p.id));
+      } catch {
+        if (active) setLoadError('Erro de conexão ao buscar propostas válidas.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const filtered = useMemo(() => {
@@ -142,7 +173,10 @@ export function InsuranceComparator({ isAuthenticated }: { isAuthenticated: bool
       }
       setFeedback({
         type: 'ok',
-        text: `Contratação registrada com sucesso! Contrato ${data.contractNumber} disponível no Meu Painel de Proteção.`,
+        text:
+          data.partnerConfirmationStatus === 'confirmed_by_partner'
+            ? `Contratação confirmada! Contrato ${data.contractNumber} ativo no Meu Painel de Proteção.`
+            : `Solicitação de contratação ${data.contractNumber} registrada! A efetivação definitiva será concluída após confirmação verificável do parceiro.`,
       });
       await loadProposals();
     } catch {
@@ -401,17 +435,44 @@ export function InsuranceComparator({ isAuthenticated }: { isAuthenticated: bool
                       </ul>
                     </div>
 
+                    {p.waiting_periods && p.waiting_periods.length > 0 && (
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold text-[#0B1F3A]">Carências aplicáveis</p>
+                        <ul className="text-[11px] text-slate-600 space-y-0.5">
+                          {p.waiting_periods.map((w, idx) => (
+                            <li key={idx}>• {w}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
                     {p.special_conditions && (
                       <p className="text-[11px] text-slate-600 bg-slate-50 rounded-lg p-2.5 border border-slate-200">
                         <strong>Condições especiais:</strong> {p.special_conditions}
                       </p>
                     )}
 
+                    <p className="text-[11px] text-slate-500">
+                      Origem: <strong>{p.origin_type === 'api_automated' ? 'API Oficial do Parceiro' : p.origin_type === 'partner_portal' ? 'Portal do Parceiro' : 'Atendimento Comercial Assistido'}</strong>
+                      {p.updated_from_provider_at ? ` • Atualizada em ${formatDateBR(p.updated_from_provider_at)}` : ''}
+                    </p>
+
                     {p.broker_name && (
                       <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-[#0D9488]" />
                         Corretor responsável: <strong>{p.broker_name}</strong> ({p.broker_susep_code})
                       </p>
+                    )}
+
+                    {p.contracting_url && (
+                      <a
+                        href={p.contracting_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block text-[11px] font-bold text-[#155EEF] hover:underline"
+                      >
+                        Ver procedimento/ambiente oficial de contratação do parceiro →
+                      </a>
                     )}
                   </div>
 

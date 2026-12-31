@@ -87,7 +87,7 @@ export function SellerPortal() {
   const [totalReais, setTotalReais] = useState('');
   const [monthlyReais, setMonthlyReais] = useState('');
   const [deductibleReais, setDeductibleReais] = useState('');
-  const [validUntil, setValidUntil] = useState(new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
+  const [validUntil, setValidUntil] = useState(() => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
 
   async function load() {
     setLoading(true);
@@ -96,8 +96,8 @@ export function SellerPortal() {
       const json = await res.json();
       if (res.ok) {
         setData(json);
-        if (json.quotes?.[0] && !quoteId) setQuoteId(json.quotes[0].id);
-        if (json.products?.[0] && !productId) setProductId(json.products[0].id);
+        if (json.quotes?.[0]) setQuoteId((prev) => prev || json.quotes[0].id);
+        if (json.products?.[0]) setProductId((prev) => prev || json.products[0].id);
       }
     } finally {
       setLoading(false);
@@ -105,8 +105,23 @@ export function SellerPortal() {
   }
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/seller/overview');
+        const json = await res.json();
+        if (res.ok && active) {
+          setData(json);
+          if (json.quotes?.[0]) setQuoteId((prev) => prev || json.quotes[0].id);
+          if (json.products?.[0]) setProductId((prev) => prev || json.products[0].id);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function moveLeadStage(leadId: string, nextStage: string) {

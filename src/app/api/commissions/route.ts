@@ -11,13 +11,30 @@ import {
   toRlsContext,
 } from '@/lib/auth';
 
+const createRuleSchema = z.object({
+  partnerId: z.string().uuid(),
+  productId: z.string().uuid().optional().nullable(),
+  categoryId: z.string().uuid().optional().nullable(),
+  ruleName: z.string().min(3),
+  ruleType: z.enum(['percentage', 'fixed', 'percentage_received_commission', 'recurring']),
+  commissionPct: z.coerce.number().min(0).max(100).optional().nullable(),
+  fixedAmountReais: z.coerce.number().min(0).optional().nullable(),
+  installmentsCount: z.coerce.number().min(1).max(60).default(1),
+  clawbackWindowDays: z.coerce.number().min(0).max(730).default(90),
+  defaultSellerRepassePct: z.coerce.number().min(0).max(100).default(30),
+  requiresSusepBroker: z.boolean().default(false),
+  contractReference: z.string().max(120).optional().nullable(),
+});
+
 const updateCommissionSchema = z.object({
   commissionId: z.string().uuid(),
-  action: z.enum(['approve', 'mark_received', 'clawback', 'pay_installment']),
+  action: z.enum(['approve', 'mark_received', 'clawback', 'pay_installment', 'reconcile', 'set_partner_payout']),
   installmentId: z.string().uuid().optional(),
   amountReais: z.coerce.number().min(0).optional(),
+  partnerPayoutReais: z.coerce.number().min(0).optional(),
   reason: z.string().max(400).optional(),
   referenceCode: z.string().max(80).optional(),
+  reconciliationRef: z.string().max(120).optional(),
   effectivePaymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
@@ -137,9 +154,12 @@ export async function GET(request: Request) {
         }
       );
 
-      // Lucratividade por produto e parceiro (Seção 19)
+      // Lucratividade por produto, parceiro e vendedor + Relatório mensal real (Seção 3.7)
       const byPartnerMap = new Map<string, { name: string; salesCents: number; receivedCents: number; expectedCents: number; clawbackCents: number; netCents: number; count: number }>();
       const byProductMap = new Map<string, { name: string; segment: string; salesCents: number; receivedCents: number; expectedCents: number; netCents: number; count: number }>();
+      const bySellerMap = new Map<string, { name: string; salesCents: number; receivedCents: number; repasseCents: number; netCents: number; count: number }>();
+      const monthlyMap = new Map<string, { month: string; salesCents: number; receivedCents: number; expectedCents: number; clawbackCents: number; netCents: number; count: number }>();
+
       for (const row of commRes.rows) {
         const pEntry = byPartnerMap.get(row.partner_name) ?? {
           name: row.partner_name,
@@ -173,16 +193,57 @@ export async function GET(request: Request) {
         prEntry.netCents += Number(row.net_amount_cents || 0);
         prEntry.count += 1;
         byProductMap.set(row.product_name, prEntry);
+
+        const sellerName = row.seller_name || 'Sem vendedor vinculado';
+        const sEntry = bySellerMap.get(sellerName) ?? {
+          name: sellerName,
+          salesCents: 0,
+          receivedCents: 0,
+          repasseCents: 0,
+          netCents: 0,
+          count: 0,
+        };
+        sEntry.salesCents += Number(row.sale_value_cents || 0);
+        sEntry.receivedCents += Number(row.received_amount_cents || 0);
+        sEntry.repasseCents += Number(row.seller_repasse_cents || 0);
+        sEntry.netCents += Number(row.net_amount_cents || 0);
+        sEntry.count += 1;
+        bySellerMap.set(sellerName, sEntry);
+
+        const month = new Date(row.created_at).toISOString().slice(0, 7);
+        const mEntry = monthlyMap.get(month) ?? {
+          month,
+          salesCents: 0,
+          receivedCents: 0,
+          expectedCents: 0,
+          clawbackCents: 0,
+          netCents: 0,
+          count: 0,
+        };
+        mEntry.salesCents += Number(row.sale_value_cents || 0);
+        mEntry.receivedCents += Number(row.received_amount_cents || 0);
+        mEntry.expectedCents += Number(row.expected_amount_cents || 0);
+        mEntry.clawbackCents += Number(row.clawback_amount_cents || 0);
+        mEntry.netCents += Number(row.net_amount_cents || 0);
+        mEntry.count += 1;
+        monthlyMap.set(month, mEntry);
       }
+
+      const accountsReceivable = (installments as Array<Record<string, unknown>>).filter(
+        (inst) => inst.status === 'prevista' || inst.status === 'aprovada'
+      );
 
       return {
         commissions: commRes.rows,
         installments,
+        accountsReceivable,
         adjustments,
         rules: rulesRes.rows,
         summary,
         profitabilityByPartner: Array.from(byPartnerMap.values()),
         profitabilityByProduct: Array.from(byProductMap.values()),
+        profitabilityBySeller: Array.from(bySellerMap.values()),
+        monthlySummary: Array.from(monthlyMap.values()).sort((a, b) => b.month.localeCompare(a.month)),
       };
     });
 
@@ -190,6 +251,69 @@ export async function GET(request: Request) {
   } catch (err) {
     console.error('[api/commissions GET]', err);
     return NextResponse.json({ error: 'Erro ao consultar comissões.' }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
+  const session = await getCurrentSession();
+  if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
+  if (!isStaffRole(session.role)) {
+    return NextResponse.json({ error: 'Sem permissão para criar regras comerciais de comissão.' }, { status: 403 });
+  }
+
+  try {
+    const parsed = createRuleSchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Dados da regra inválidos.' },
+        { status: 400 }
+      );
+    }
+    const d = parsed.data;
+    const meta = extractRequestMeta(request);
+
+    const created = await withRlsContext(toRlsContext(session), async (client) => {
+      const ins = await client.query<{ id: string }>(
+        `INSERT INTO public.partner_commission_rules
+         (partner_id, product_id, category_id, rule_name, rule_type, commission_pct, fixed_amount_cents, installments_count, clawback_window_days, default_seller_repasse_pct, requires_susep_broker, contract_reference, active, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,TRUE,FALSE)
+         RETURNING id`,
+        [
+          d.partnerId,
+          d.productId ?? null,
+          d.categoryId ?? null,
+          d.ruleName,
+          d.ruleType,
+          d.commissionPct ?? null,
+          d.fixedAmountReais != null ? Math.round(d.fixedAmountReais * 100) : null,
+          d.installmentsCount,
+          d.clawbackWindowDays,
+          d.defaultSellerRepassePct,
+          d.requiresSusepBroker,
+          d.contractReference ?? null,
+        ]
+      );
+      await recordAuditLog(client, {
+        actorProfileId: session.userId,
+        actorRole: session.role,
+        organizationId: session.organizationId,
+        partnerId: d.partnerId,
+        action: 'commission_rule.created',
+        entityType: 'partner_commission_rule',
+        entityId: ins.rows[0].id,
+        newState: { ruleName: d.ruleName, ruleType: d.ruleType, commissionPct: d.commissionPct ?? null },
+        ipAddress: meta.ipAddress,
+      });
+      return ins.rows[0];
+    });
+
+    return NextResponse.json({ ok: true, id: created.id }, { status: 201 });
+  } catch (err) {
+    console.error('[api/commissions POST]', err);
+    return NextResponse.json({ error: 'Erro ao cadastrar regra comercial.' }, { status: 500 });
   }
 }
 
@@ -252,7 +376,7 @@ export async function PATCH(request: Request) {
                approved_amount_cents = 0,
                received_amount_cents = contracted_amount_cents,
                seller_repasse_cents = $2,
-               net_amount_cents = contracted_amount_cents - $2 - clawback_amount_cents,
+               net_amount_cents = contracted_amount_cents - $2 - clawback_amount_cents - partner_payout_cents,
                effective_payment_date = $3
            WHERE id = $1`,
           [cm.id, repasse, payDate]
@@ -260,6 +384,23 @@ export async function PATCH(request: Request) {
         await client.query(
           `UPDATE public.commission_installments SET status = 'recebida', paid_date = $2, reference_code = COALESCE($3, reference_code) WHERE commission_id = $1 AND status <> 'estornada'`,
           [cm.id, payDate, d.referenceCode ?? null]
+        );
+      } else if (d.action === 'reconcile') {
+        const ref = d.reconciliationRef?.trim() || d.referenceCode?.trim() || `CONC-${Date.now()}`;
+        await client.query(
+          `UPDATE public.commissions
+           SET reconciled_at = NOW(), reconciliation_ref = $2
+           WHERE id = $1`,
+          [cm.id, ref]
+        );
+      } else if (d.action === 'set_partner_payout') {
+        const payoutCents = Math.round((d.partnerPayoutReais ?? 0) * 100);
+        await client.query(
+          `UPDATE public.commissions
+           SET partner_payout_cents = $2,
+               net_amount_cents = received_amount_cents - seller_repasse_cents - clawback_amount_cents - $2
+           WHERE id = $1`,
+          [cm.id, payoutCents]
         );
       } else if (d.action === 'pay_installment' && d.installmentId) {
         const payDate = d.effectivePaymentDate || new Date().toISOString().slice(0, 10);
@@ -291,7 +432,7 @@ export async function PATCH(request: Request) {
         await client.query(
           `UPDATE public.commissions
            SET status = $2, expected_amount_cents = $3, approved_amount_cents = $4, received_amount_cents = $5,
-               clawback_amount_cents = $6, seller_repasse_cents = $7, net_amount_cents = $5 - $7 - $6,
+               clawback_amount_cents = $6, seller_repasse_cents = $7, net_amount_cents = $5 - $7 - $6 - partner_payout_cents,
                effective_payment_date = CASE WHEN $2 = 'recebida' THEN $8::date ELSE effective_payment_date END
            WHERE id = $1`,
           [cm.id, nextStatus, prev, appr, rec, est, repasse, payDate]
@@ -334,7 +475,7 @@ export async function PATCH(request: Request) {
         entityType: 'commission',
         entityId: cm.id,
         previousState: { status: cm.status },
-        newState: { action: d.action, reason: d.reason ?? null },
+        newState: { action: d.action, reason: d.reason ?? null, reconciliationRef: d.reconciliationRef ?? null },
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });

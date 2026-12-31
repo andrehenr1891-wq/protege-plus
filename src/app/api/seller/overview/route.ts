@@ -16,69 +16,67 @@ export async function GET() {
 
   try {
     const data = await withRlsContext(toRlsContext(session), async (client) => {
-      const [sellerInfo, leads, quotes, proposals, commissions, renewals, products] = await Promise.all([
-        session.sellerId
-          ? client.query(`SELECT * FROM public.sellers WHERE id = $1 LIMIT 1`, [session.sellerId])
-          : client.query(`SELECT * FROM public.sellers WHERE profile_id = $1 LIMIT 1`, [session.userId]),
-        client.query(
-          `SELECT l.*, pc.name AS category_name, pc.segment, pc.requires_susep_broker, pr.name AS product_name, pt.name AS partner_name
-           FROM public.leads l
-           JOIN public.product_categories pc ON pc.id = l.product_category_id
-           LEFT JOIN public.products pr ON pr.id = l.product_id
-           LEFT JOIN public.partners pt ON pt.id = l.partner_id
-           WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
-           ORDER BY l.updated_at DESC LIMIT 100`,
-          [scopedSellerId]
-        ),
-        client.query(
-          `SELECT qr.*, pc.name AS category_name, pc.segment, pc.requires_susep_broker, pr.name AS product_name, l.full_name AS lead_name
-           FROM public.quote_requests qr
-           JOIN public.product_categories pc ON pc.id = qr.product_category_id
-           JOIN public.leads l ON l.id = qr.lead_id
-           LEFT JOIN public.products pr ON pr.id = qr.product_id
-           WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
-           ORDER BY qr.created_at DESC LIMIT 80`,
-          [scopedSellerId]
-        ),
-        client.query(
-          `SELECT p.*, qr.protocol_number, pr.name AS product_name, pt.name AS partner_name
-           FROM public.proposals p
-           JOIN public.quote_requests qr ON qr.id = p.quote_request_id
-           JOIN public.leads l ON l.id = qr.lead_id
-           JOIN public.products pr ON pr.id = p.product_id
-           JOIN public.partners pt ON pt.id = p.partner_id
-           WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
-           ORDER BY p.created_at DESC LIMIT 80`,
-          [scopedSellerId]
-        ),
-        client.query(
-          `SELECT cm.*, ct.contract_number, pr.name AS product_name, pt.name AS partner_name
-           FROM public.commissions cm
-           JOIN public.contracts ct ON ct.id = cm.contract_id
-           JOIN public.products pr ON pr.id = cm.product_id
-           JOIN public.partners pt ON pt.id = cm.partner_id
-           WHERE ($1::uuid IS NULL OR cm.seller_id = $1::uuid)
-           ORDER BY cm.created_at DESC LIMIT 80`,
-          [scopedSellerId]
-        ),
-        client.query(
-          `SELECT rr.*, cu.full_name AS customer_name, prc.policy_number, prc.insured_asset_description
-           FROM public.renewal_reminders rr
-           JOIN public.customers cu ON cu.id = rr.customer_id
-           LEFT JOIN public.policy_records prc ON prc.id = rr.policy_record_id
-           WHERE ($1::uuid IS NULL OR rr.seller_id = $1::uuid)
-           ORDER BY rr.policy_end_date ASC LIMIT 30`,
-          [session.sellerId]
-        ),
-        client.query(
-          `SELECT pr.id, pr.name, pc.segment, pc.requires_susep_broker, pt.name AS partner_name
-           FROM public.products pr
-           JOIN public.product_categories pc ON pc.id = pr.category_id
-           JOIN public.partners pt ON pt.id = pr.partner_id
-           WHERE pr.active = TRUE AND pr.availability_status = 'available'
-           ORDER BY pr.name`
-        ),
-      ]);
+      const sellerInfo = session.sellerId
+        ? await client.query(`SELECT * FROM public.sellers WHERE id = $1 LIMIT 1`, [session.sellerId])
+        : await client.query(`SELECT * FROM public.sellers WHERE profile_id = $1 LIMIT 1`, [session.userId]);
+      const leads = await client.query(
+        `SELECT l.*, pc.name AS category_name, pc.segment, pc.requires_susep_broker, pr.name AS product_name, pt.name AS partner_name
+         FROM public.leads l
+         JOIN public.product_categories pc ON pc.id = l.product_category_id
+         LEFT JOIN public.products pr ON pr.id = l.product_id
+         LEFT JOIN public.partners pt ON pt.id = l.partner_id
+         WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
+         ORDER BY l.updated_at DESC LIMIT 100`,
+        [scopedSellerId]
+      );
+      const quotes = await client.query(
+        `SELECT qr.*, pc.name AS category_name, pc.segment, pc.requires_susep_broker, pr.name AS product_name, l.full_name AS lead_name
+         FROM public.quote_requests qr
+         JOIN public.product_categories pc ON pc.id = qr.product_category_id
+         JOIN public.leads l ON l.id = qr.lead_id
+         LEFT JOIN public.products pr ON pr.id = qr.product_id
+         WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
+         ORDER BY qr.created_at DESC LIMIT 80`,
+        [scopedSellerId]
+      );
+      const proposals = await client.query(
+        `SELECT p.*, qr.protocol_number, pr.name AS product_name, pt.name AS partner_name
+         FROM public.proposals p
+         JOIN public.quote_requests qr ON qr.id = p.quote_request_id
+         JOIN public.leads l ON l.id = qr.lead_id
+         JOIN public.products pr ON pr.id = p.product_id
+         JOIN public.partners pt ON pt.id = p.partner_id
+         WHERE ($1::uuid IS NULL OR l.assigned_seller_id = $1::uuid)
+         ORDER BY p.created_at DESC LIMIT 80`,
+        [scopedSellerId]
+      );
+      const commissions = await client.query(
+        `SELECT cm.*, ct.contract_number, pr.name AS product_name, pt.name AS partner_name
+         FROM public.commissions cm
+         JOIN public.contracts ct ON ct.id = cm.contract_id
+         JOIN public.products pr ON pr.id = cm.product_id
+         JOIN public.partners pt ON pt.id = cm.partner_id
+         WHERE ($1::uuid IS NULL OR cm.seller_id = $1::uuid)
+         ORDER BY cm.created_at DESC LIMIT 80`,
+        [scopedSellerId]
+      );
+      const renewals = await client.query(
+        `SELECT rr.*, cu.full_name AS customer_name, prc.policy_number, prc.insured_asset_description
+         FROM public.renewal_reminders rr
+         JOIN public.customers cu ON cu.id = rr.customer_id
+         LEFT JOIN public.policy_records prc ON prc.id = rr.policy_record_id
+         WHERE ($1::uuid IS NULL OR rr.seller_id = $1::uuid)
+         ORDER BY rr.policy_end_date ASC LIMIT 30`,
+        [session.sellerId]
+      );
+      const products = await client.query(
+        `SELECT pr.id, pr.name, pc.segment, pc.requires_susep_broker, pt.name AS partner_name
+         FROM public.products pr
+         JOIN public.product_categories pc ON pc.id = pr.category_id
+         JOIN public.partners pt ON pt.id = pr.partner_id
+         WHERE pr.active = TRUE AND pr.availability_status = 'available'
+         ORDER BY pr.name`
+      );
 
       return {
         seller: sellerInfo.rows[0] ?? null,

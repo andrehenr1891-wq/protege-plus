@@ -21,6 +21,23 @@ function resolveConnectionString(): string | undefined {
   );
 }
 
+/**
+ * Normaliza a connection string para evitar o aviso de depreciação do pg-connection-string
+ * ("sslmode=require is treated as verify-full") quando configuramos `ssl` explicitamente.
+ */
+function normalizeConnectionString(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.searchParams.has('sslmode') && url.searchParams.get('sslmode') !== 'disable') {
+      url.searchParams.delete('sslmode');
+      url.searchParams.delete('channel_binding');
+    }
+    return url.toString();
+  } catch {
+    return raw;
+  }
+}
+
 export const DATABASE_NOT_CONFIGURED_MESSAGE =
   'Banco de dados PostgreSQL ainda não vinculado neste ambiente Vercel. Conecte Neon Postgres ou Supabase em Vercel Dashboard → Storage e faça Redeploy para ativar esta função.';
 
@@ -43,13 +60,15 @@ function shouldUseSsl(connectionString: string): boolean {
 
 export function getPool(): Pool {
   if (!_pool) {
-    const connectionString = resolveConnectionString();
-    if (!connectionString) {
+    const rawConn = resolveConnectionString();
+    if (!rawConn) {
       throw new Error(DATABASE_NOT_CONFIGURED_MESSAGE);
     }
+    const useSsl = shouldUseSsl(rawConn);
+    const connectionString = useSsl ? normalizeConnectionString(rawConn) : rawConn;
     _pool = new Pool({
       connectionString,
-      ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
       max: 15,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
@@ -61,7 +80,8 @@ export function getPool(): Pool {
 
 /**
  * Executa consultas dentro de uma transação com contexto transacional (SET LOCAL)
- * consumido pelas políticas de PostgreSQL Row-Level Security (FORCE ROW LEVEL SECURITY).
+ * consumido pelas políticas de PostgreSQL Row-Level Security (FORCE ROW LEVEL SECURITY)
+ * com isolamento por organização, parceiro, vendedor e cliente.
  */
 export async function withRlsContext<T>(
   ctx: RlsSessionContext,
@@ -88,13 +108,15 @@ export async function withRlsContext<T>(
         set_config('app.user_id', $2, true),
         set_config('app.partner_id', $3, true),
         set_config('app.customer_id', $4, true),
-        set_config('app.seller_id', $5, true)`,
+        set_config('app.seller_id', $5, true),
+        set_config('app.organization_id', $6, true)`,
       [
         ctx.role || 'anonymous',
         ctx.userId || '',
         ctx.partnerId || '',
         ctx.customerId || '',
         ctx.sellerId || '',
+        ctx.organizationId || '',
       ]
     );
     const result = await fn(client);

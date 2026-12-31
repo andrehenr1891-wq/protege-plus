@@ -1,14 +1,13 @@
-import { redirect } from 'next/navigation';
 import type { Metadata } from 'next';
-import { getCurrentSession, isStaffRole } from '@/lib/auth';
+import { redirect } from 'next/navigation';
+import { getCurrentSession, hasPermission } from '@/lib/auth';
 import { AdminPortal } from '@/components/AdminPortal';
 
-export const metadata: Metadata = {
-  title: 'Painel Super Administrador',
-  description: 'Dashboard executivo, CRM Kanban, gestão de comissões, parceiros, integrações e conformidade SUSEP 2026.',
-};
-
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'Painel Administrativo, CRM, Parcerias e Integrações | PROTEGE+',
+};
 
 export default async function AdminPage({
   searchParams,
@@ -16,10 +15,12 @@ export default async function AdminPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   const session = await getCurrentSession();
-  if (!session) redirect('/entrar?next=/admin');
-  if (!isStaffRole(session.role)) {
-    redirect('/cliente');
+  if (!session) {
+    redirect('/entrar?next=/admin');
+  }
+  if (!hasPermission(session, 'dashboard.read')) {
+    redirect('/');
   }
   const sp = await searchParams;
-  return <AdminPortal initialTab={sp.tab} />;
+  return <AdminPortal initialTab={sp?.tab} />;
 }

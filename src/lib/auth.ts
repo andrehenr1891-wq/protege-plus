@@ -6,11 +6,37 @@ import { generateSecureToken, hashToken } from './crypto';
 export const SESSION_COOKIE_NAME = 'protege_session';
 const SESSION_TTL_DAYS = 7;
 
+export type RoleCode =
+  | 'super_admin'
+  | 'admin'
+  | 'commercial_manager'
+  | 'broker_susep'
+  | 'seller'
+  | 'support'
+  | 'finance'
+  | 'partner_admin'
+  | 'partner_agent'
+  | 'customer';
+
+export const ROLE_LABELS: Record<RoleCode, string> = {
+  super_admin: 'Superadministrador',
+  admin: 'Administrador',
+  commercial_manager: 'Gerente Comercial',
+  broker_susep: 'Corretor Habilitado SUSEP',
+  seller: 'Consultor Comercial',
+  support: 'Atendimento',
+  finance: 'Financeiro',
+  partner_admin: 'Parceiro Administrador',
+  partner_agent: 'Parceiro Operador',
+  customer: 'Cliente',
+};
+
 export interface SessionUser {
   userId: string;
   email: string;
   fullName: string;
-  role: 'super_admin' | 'admin' | 'broker_susep' | 'seller' | 'partner_admin' | 'partner_agent' | 'customer';
+  role: RoleCode;
+  permissions: string[];
   organizationId: string;
   partnerId: string | null;
   partnerName: string | null;
@@ -99,7 +125,8 @@ export async function getSessionFromToken(token: string | undefined): Promise<Se
         user_id: string;
         email: string;
         full_name: string;
-        role_code: SessionUser['role'];
+        role_id: string;
+        role_code: RoleCode;
         organization_id: string;
         partner_id: string | null;
         partner_name: string | null;
@@ -115,6 +142,7 @@ export async function getSessionFromToken(token: string | undefined): Promise<Se
           p.id AS user_id,
           p.email,
           p.full_name,
+          r.id AS role_id,
           r.code AS role_code,
           p.organization_id,
           p.partner_id,
@@ -144,11 +172,21 @@ export async function getSessionFromToken(token: string | undefined): Promise<Se
 
       if (rows.length === 0) return null;
       const row = rows[0];
+
+      const permRes = await client.query<{ code: string }>(
+        `SELECT pm.code
+         FROM public.role_permissions rp
+         JOIN public.permissions pm ON pm.id = rp.permission_id
+         WHERE rp.role_id = $1`,
+        [row.role_id]
+      );
+
       return {
         userId: row.user_id,
         email: row.email,
         fullName: row.full_name,
         role: row.role_code,
+        permissions: permRes.rows.map((p) => p.code),
         organizationId: row.organization_id,
         partnerId: row.partner_id,
         partnerName: row.partner_name,
@@ -174,11 +212,28 @@ export async function getCurrentSession(): Promise<SessionUser | null> {
 }
 
 export function isStaffRole(role: string): boolean {
-  return role === 'super_admin' || role === 'admin' || role === 'broker_susep';
+  return (
+    role === 'super_admin' ||
+    role === 'admin' ||
+    role === 'commercial_manager' ||
+    role === 'broker_susep' ||
+    role === 'support' ||
+    role === 'finance'
+  );
+}
+
+export function isAdminRole(role: string): boolean {
+  return role === 'super_admin' || role === 'admin';
 }
 
 export function isPartnerRole(role: string): boolean {
   return role === 'partner_admin' || role === 'partner_agent';
+}
+
+export function hasPermission(session: SessionUser | null, permissionCode: string): boolean {
+  if (!session) return false;
+  if (session.role === 'super_admin' || session.role === 'admin') return true;
+  return session.permissions.includes(permissionCode);
 }
 
 export interface SusepCheckResult {

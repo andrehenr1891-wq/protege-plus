@@ -20,15 +20,13 @@ export async function GET(request: Request) {
 
   try {
     const exportPayload = await withSystemContext(async (client) => {
-      const [profile, customer, quotes, contracts, consents, documents, tickets] = await Promise.all([
-        client.query(`SELECT id, full_name, email, cpf_cnpj, phone, communication_preferences, created_at FROM public.profiles WHERE id = $1`, [session.userId]),
-        client.query(`SELECT * FROM public.customers WHERE profile_id = $1`, [session.userId]),
-        client.query(`SELECT protocol_number, quoting_modality, form_data, status, created_at FROM public.quote_requests WHERE customer_id = $1`, [session.customerId]),
-        client.query(`SELECT contract_number, segment, total_value_cents, status, starts_at, ends_at FROM public.contracts WHERE customer_id = $1`, [session.customerId]),
-        client.query(`SELECT consent_type, policy_version, granted, granted_at, revoked_at FROM public.consent_records WHERE profile_id = $1 ORDER BY granted_at DESC`, [session.userId]),
-        client.query(`SELECT document_type, file_name, mime_type, created_at FROM public.documents WHERE customer_id = $1`, [session.customerId]),
-        client.query(`SELECT protocol_number, category, subject, status, created_at FROM public.support_tickets WHERE customer_id = $1`, [session.customerId]),
-      ]);
+      const profile = await client.query(`SELECT id, full_name, email, cpf_cnpj, phone, communication_preferences, created_at FROM public.profiles WHERE id = $1`, [session.userId]);
+      const customer = await client.query(`SELECT * FROM public.customers WHERE profile_id = $1`, [session.userId]);
+      const quotes = await client.query(`SELECT protocol_number, quoting_modality, form_data, status, created_at FROM public.quote_requests WHERE customer_id = $1`, [session.customerId]);
+      const contracts = await client.query(`SELECT contract_number, segment, total_value_cents, status, starts_at, ends_at FROM public.contracts WHERE customer_id = $1`, [session.customerId]);
+      const consents = await client.query(`SELECT consent_type, policy_version, granted, granted_at, revoked_at FROM public.consent_records WHERE profile_id = $1 ORDER BY granted_at DESC`, [session.userId]);
+      const documents = await client.query(`SELECT document_type, file_name, mime_type, created_at FROM public.documents WHERE customer_id = $1`, [session.customerId]);
+      const tickets = await client.query(`SELECT protocol_number, category, subject, status, created_at FROM public.support_tickets WHERE customer_id = $1`, [session.customerId]);
 
       await recordConsent(client, {
         profileId: session.userId,

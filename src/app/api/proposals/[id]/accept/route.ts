@@ -142,18 +142,47 @@ export async function POST(
         }
       }
 
-      // Atualizar proposta, cotação e lead
-      await client.query(`UPDATE public.proposals SET status = 'accepted', accepted_at = NOW() WHERE id = $1`, [p.id]);
-      await client.query(`UPDATE public.quote_requests SET status = 'contracted' WHERE id = $1`, [p.quote_request_id]);
-      await client.query(`UPDATE public.leads SET stage = 'venda_efetivada' WHERE id = $1`, [p.lead_id]);
+      // Ler confirmação verificável opcional do parceiro quando enviada no aceite por parceiro/admin
+      let partnerConfirmationCode: string | null = null;
+      try {
+        const cloned = request.clone();
+        const bodyJson = (await cloned.json().catch(() => ({}))) as Record<string, unknown>;
+        if (typeof bodyJson?.partnerConfirmationCode === 'string' && bodyJson.partnerConfirmationCode.trim().length >= 3) {
+          partnerConfirmationCode = bodyJson.partnerConfirmationCode.trim();
+        }
+      } catch {
+        // body vazio é normal para cliente aceitando proposta
+      }
+
+      const isPartnerConfirmedNow = Boolean(
+        partnerConfirmationCode && (isPartnerRole(session.role) || isStaffRole(session.role))
+      );
+
+      // Atualizar proposta, cotação e lead (Seção 3.6: venda só conclui após confirmação verificável do parceiro)
+      await client.query(
+        `UPDATE public.proposals
+         SET status = 'accepted',
+             accepted_at = NOW(),
+             analysis_status = $2
+         WHERE id = $1`,
+        [p.id, isPartnerConfirmedNow ? 'emitida' : 'enviada_fornecedor']
+      );
+      await client.query(`UPDATE public.quote_requests SET status = $2 WHERE id = $1`, [
+        p.quote_request_id,
+        isPartnerConfirmedNow ? 'contracted' : 'selected',
+      ]);
+      await client.query(`UPDATE public.leads SET stage = $2 WHERE id = $1`, [
+        p.lead_id,
+        isPartnerConfirmedNow ? 'venda_efetivada' : 'aguardando_contratacao',
+      ]);
 
       const contractNumber = `CTR-${p.segment.slice(0, 3).toUpperCase()}-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
       const endsAtExpr = p.segment === 'seguros' ? `CURRENT_DATE + 365` : `CURRENT_DATE + 1800`;
 
       const ctrRes = await client.query<{ id: string }>(
         `INSERT INTO public.contracts
-         (organization_id, proposal_id, customer_id, partner_id, product_id, seller_id, responsible_broker_profile_id, contract_number, segment, total_value_cents, status, starts_at, ends_at, is_demo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',CURRENT_DATE,${endsAtExpr},$11)
+         (organization_id, proposal_id, customer_id, partner_id, product_id, seller_id, responsible_broker_profile_id, contract_number, segment, total_value_cents, status, partner_confirmation_status, partner_confirmed_at, partner_confirmed_by, partner_confirmation_code, emission_status, starts_at, ends_at, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CURRENT_DATE,${endsAtExpr},$17)
          RETURNING id`,
         [
           p.organization_id,
@@ -166,6 +195,12 @@ export async function POST(
           contractNumber,
           p.segment,
           Number(p.total_price_cents),
+          isPartnerConfirmedNow ? 'active' : 'pending_docs',
+          isPartnerConfirmedNow ? 'confirmed_by_partner' : 'awaiting_partner_confirmation',
+          isPartnerConfirmedNow ? new Date() : null,
+          isPartnerConfirmedNow ? session.userId : null,
+          partnerConfirmationCode,
+          isPartnerConfirmedNow ? 'issued' : 'in_underwriting',
           p.is_demo,
         ]
       );
@@ -328,7 +363,14 @@ export async function POST(
         userAgent: meta.userAgent,
       });
 
-      return { contractId, contractNumber, commissionId, commissionStatus: 'prevista' };
+      return {
+        contractId,
+        contractNumber,
+        contractStatus: isPartnerConfirmedNow ? 'active' : 'pending_docs',
+        partnerConfirmationStatus: isPartnerConfirmedNow ? 'confirmed_by_partner' : 'awaiting_partner_confirmation',
+        commissionId,
+        commissionStatus: 'prevista',
+      };
     });
 
     if ('error' in result) {

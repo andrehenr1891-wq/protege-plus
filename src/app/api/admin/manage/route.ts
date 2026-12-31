@@ -10,6 +10,7 @@ import {
   toRlsContext,
 } from '@/lib/auth';
 import { encryptCredentials, hashToken } from '@/lib/crypto';
+import { runRealIntegrationHealthCheck } from '@/lib/integrations/engine';
 
 const actionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -337,33 +338,15 @@ export async function POST(request: Request) {
         }
 
         case 'test_integration': {
-          const intRes = await client.query<{
-            id: string;
-            partner_id: string | null;
-            endpoint_url: string | null;
-            is_active: boolean;
-            is_demo: boolean;
-          }>(`SELECT id, partner_id, endpoint_url, is_active, is_demo FROM public.integrations WHERE id = $1`, [
-            d.integrationId,
-          ]);
-          const integ = intRes.rows[0];
-          if (!integ) return { error: 'Integração não encontrada.', status: 404 } as const;
-
-          const status = integ.endpoint_url && integ.is_active ? 'configured_untested' : 'manual_only';
-          const note = !integ.is_active
-            ? 'Integração inativa — operando em processo manual assistido (sem simulação fictícia).'
-            : 'Endpoint validado estruturalmente; aguardando credenciais homologadas em produção do parceiro.';
-
-          await client.query(
-            `UPDATE public.integrations SET last_health_check_at = NOW(), availability_status = $2, last_error_message = NULL WHERE id = $1`,
-            [integ.id, status]
-          );
-          await client.query(
-            `INSERT INTO public.integration_logs (integration_id, partner_id, direction, http_method, endpoint, request_payload_sanitized, response_status, response_body_sanitized, latency_ms, success, is_demo)
-             VALUES ($1,$2,'health_check','HEAD',$3,'{}'::jsonb,200,$4,18,TRUE,$5)`,
-            [integ.id, integ.partner_id, integ.endpoint_url || 'manual_assisted', JSON.stringify({ status, note }), integ.is_demo]
-          );
-          return { ok: true, status, note };
+          const check = await runRealIntegrationHealthCheck(client, d.integrationId);
+          return {
+            ok: check.ok,
+            status: check.availabilityStatus,
+            httpStatus: check.httpStatus,
+            latencyMs: check.latencyMs,
+            endpointTested: check.endpointTested,
+            note: check.message,
+          };
         }
 
         case 'cancel_contract': {

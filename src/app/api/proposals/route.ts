@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { metric } from '@vercel/functions';
-import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext } from '@/lib/db';
+import { databaseUnavailablePayload, isDatabaseConfigured, withRlsContext, withSystemContext } from '@/lib/db';
 import {
   extractRequestMeta,
   getCurrentSession,
@@ -94,6 +94,8 @@ export async function GET(request: Request) {
           p.payment_options, p.coverages, p.deductible_cents, p.deductible_notes, p.indemnity_limits,
           p.assistances, p.relevant_exclusions, p.special_conditions, p.consortium_breakdown,
           p.valid_until, p.status, p.accepted_at, p.is_demo, p.created_at,
+          p.origin_type, p.external_reference, p.waiting_periods, p.contracting_url,
+          p.updated_from_provider_at, p.analysis_status, p.pending_documents_notes,
           p.quote_request_id, p.partner_id, p.product_id, p.responsible_broker_profile_id,
           qr.protocol_number, qr.form_data AS quote_form_data,
           pc.slug AS category_slug, pc.name AS category_name, pc.segment, pc.requires_susep_broker,
@@ -271,18 +273,6 @@ export async function POST(request: Request) {
         [qr.lead_id]
       );
 
-      if (qr.customer_profile_id) {
-        await sendConsentAwareNotification(client, {
-          recipientProfileId: qr.customer_profile_id,
-          eventType: 'proposal_available',
-          title: `Nova proposta disponível (${proposalCode})`,
-          body: `A proposta "${d.title}" está disponível para comparação na solicitação ${qr.protocol_number}.`,
-          linkUrl: '/comparador',
-          requestedChannels: ['in_app', 'email', 'whatsapp'],
-          isDemo: d.isDemo,
-        });
-      }
-
       await recordAuditLog(client, {
         actorProfileId: session.userId,
         actorRole: session.role,
@@ -296,7 +286,12 @@ export async function POST(request: Request) {
         userAgent: meta.userAgent,
       });
 
-      return { id: insRes.rows[0].id, proposalCode };
+      return {
+        id: insRes.rows[0].id,
+        proposalCode,
+        customerProfileId: qr.customer_profile_id,
+        protocolNumber: qr.protocol_number,
+      };
     });
 
     if ('error' in outcome) {
@@ -307,11 +302,145 @@ export async function POST(request: Request) {
       );
     }
 
+    if (outcome.customerProfileId) {
+      await withSystemContext(async (client) => {
+        await sendConsentAwareNotification(client, {
+          recipientProfileId: outcome.customerProfileId!,
+          organizationId: session.organizationId,
+          eventType: 'proposal_available',
+          title: `Nova proposta disponível (${outcome.proposalCode})`,
+          body: `A proposta "${d.title}" está disponível para comparação na solicitação ${outcome.protocolNumber}.`,
+          linkUrl: '/comparador',
+          requestedChannels: ['in_app', 'email', 'whatsapp'],
+          dedupKeyBase: `proposal-created:${outcome.id}`,
+          isDemo: d.isDemo,
+        });
+      });
+    }
+
     metric('proposals.created', 1, { outcome: 'success' });
-    return NextResponse.json({ ok: true, ...outcome }, { status: 201 });
+    return NextResponse.json({ ok: true, id: outcome.id, proposalCode: outcome.proposalCode }, { status: 201 });
   } catch (err) {
     metric('proposals.created', 1, { outcome: 'error' });
     console.error('[api/proposals POST]', err);
     return NextResponse.json({ error: 'Erro ao criar proposta.' }, { status: 500 });
+  }
+}
+
+const updateProposalStatusSchema = z.object({
+  proposalId: z.string().uuid(),
+  analysisStatus: z.enum([
+    'recebida',
+    'enviada_fornecedor',
+    'em_analise',
+    'pendencia_documentos',
+    'aprovada_fornecedor',
+    'recusada_fornecedor',
+    'emitida',
+  ]),
+  pendingDocumentsNotes: z.string().max(1000).optional().nullable(),
+  contractingUrl: z.string().url().optional().nullable().or(z.literal('')),
+});
+
+export async function PATCH(request: Request) {
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(databaseUnavailablePayload(), { status: 503 });
+  }
+  const session = await getCurrentSession();
+  if (!session) return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
+  if (!isStaffRole(session.role) && !isPartnerRole(session.role)) {
+    return NextResponse.json({ error: 'Sem permissão para atualizar análise de proposta.' }, { status: 403 });
+  }
+
+  try {
+    const parsed = updateProposalStatusSchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Dados inválidos.' }, { status: 400 });
+    }
+    const d = parsed.data;
+    const meta = extractRequestMeta(request);
+
+    const updated = await withRlsContext(toRlsContext(session), async (client) => {
+      const { rows } = await client.query<{
+        id: string;
+        partner_id: string;
+        proposal_code: string;
+        analysis_status: string;
+        customer_profile_id: string | null;
+        is_demo: boolean;
+      }>(
+        `SELECT p.id, p.partner_id, p.proposal_code, p.analysis_status, c.profile_id AS customer_profile_id, p.is_demo
+         FROM public.proposals p
+         JOIN public.quote_requests qr ON qr.id = p.quote_request_id
+         LEFT JOIN public.customers c ON c.id = qr.customer_id
+         WHERE p.id = $1 LIMIT 1`,
+        [d.proposalId]
+      );
+      if (rows.length === 0) return null;
+      const prop = rows[0];
+      if (isPartnerRole(session.role) && prop.partner_id !== session.partnerId) return null;
+
+      await client.query(
+        `UPDATE public.proposals
+         SET analysis_status = $2,
+             pending_documents_notes = COALESCE($3, pending_documents_notes),
+             contracting_url = COALESCE(NULLIF($4, ''), contracting_url),
+             status = CASE WHEN $2 = 'recusada_fornecedor' THEN 'rejected' ELSE status END
+         WHERE id = $1`,
+        [prop.id, d.analysisStatus, d.pendingDocumentsNotes ?? null, d.contractingUrl ?? '']
+      );
+
+      await recordAuditLog(client, {
+        actorProfileId: session.userId,
+        actorRole: session.role,
+        organizationId: session.organizationId,
+        partnerId: prop.partner_id,
+        action: 'proposal.analysis_updated',
+        entityType: 'proposal',
+        entityId: prop.id,
+        previousState: { analysisStatus: prop.analysis_status },
+        newState: { analysisStatus: d.analysisStatus, pendingDocumentsNotes: d.pendingDocumentsNotes ?? null },
+        ipAddress: meta.ipAddress,
+      });
+
+      return {
+        id: prop.id,
+        analysisStatus: d.analysisStatus,
+        proposalCode: prop.proposal_code,
+        customerProfileId: prop.customer_profile_id,
+        isDemo: prop.is_demo,
+      };
+    });
+
+    if (!updated) {
+      return NextResponse.json({ error: 'Proposta não encontrada ou fora do seu escopo.' }, { status: 404 });
+    }
+
+    if (
+      updated.customerProfileId &&
+      ['pendencia_documentos', 'aprovada_fornecedor', 'recusada_fornecedor', 'emitida'].includes(d.analysisStatus)
+    ) {
+      await withSystemContext(async (client) => {
+        await sendConsentAwareNotification(client, {
+          recipientProfileId: updated.customerProfileId!,
+          organizationId: session.organizationId,
+          eventType: 'proposal_status_changed',
+          title: `Atualização da proposta ${updated.proposalCode}`,
+          body:
+            d.analysisStatus === 'pendencia_documentos'
+              ? `Documentos pendentes solicitados pelo parceiro: ${d.pendingDocumentsNotes || 'envie os documentos pelo Meu Painel de Proteção.'}`
+              : `Status da análise atualizado para: ${d.analysisStatus.replace(/_/g, ' ')}.`,
+          linkUrl: '/cliente',
+          requestedChannels: ['in_app', 'email'],
+          dedupKeyBase: `prop-status:${updated.id}:${d.analysisStatus}`,
+          isDemo: updated.isDemo,
+        });
+      });
+    }
+
+    return NextResponse.json({ ok: true, id: updated.id, analysisStatus: updated.analysisStatus });
+  } catch (err) {
+    console.error('[api/proposals PATCH]', err);
+    return NextResponse.json({ error: 'Erro ao atualizar proposta.' }, { status: 500 });
   }
 }

@@ -20,9 +20,10 @@ import {
   CheckCircle2,
   AlertTriangle,
   RefreshCw,
-  Scale,
   Calculator,
-  Activity,
+  RotateCcw,
+  CheckSquare,
+  UserPlus,
 } from 'lucide-react';
 import {
   COMMISSION_STATUSES,
@@ -32,13 +33,17 @@ import {
   formatDateTimeBR,
   formatPercentBR,
 } from '@/lib/format';
+import { AdminPartnershipsTab } from '@/components/AdminPartnershipsTab';
+import { AdminIntegrationsTab } from '@/components/AdminIntegrationsTab';
+import { AdminGovernanceTab } from '@/components/AdminGovernanceTab';
+import { AdminReportsSection } from '@/components/AdminReportsSection';
 
-type AdminTab = 'dashboard' | 'crm' | 'comissoes' | 'gestao' | 'integracoes' | 'compliance';
+type AdminTab = 'dashboard' | 'crm' | 'parcerias' | 'comissoes' | 'integracoes' | 'compliance';
 const VALID_ADMIN_TABS: ReadonlySet<string> = new Set([
   'dashboard',
   'crm',
+  'parcerias',
   'comissoes',
-  'gestao',
   'integracoes',
   'compliance',
 ]);
@@ -47,9 +52,14 @@ const VALID_ADMIN_TABS: ReadonlySet<string> = new Set([
 type AnyRow = Record<string, any>;
 
 export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
-  const [tab, setTab] = useState<AdminTab>(
-    initialTab && VALID_ADMIN_TABS.has(initialTab) ? (initialTab as AdminTab) : 'dashboard'
-  );
+  const normalizedInitial =
+    initialTab === 'gestao'
+      ? 'parcerias'
+      : initialTab && VALID_ADMIN_TABS.has(initialTab)
+        ? (initialTab as AdminTab)
+        : 'dashboard';
+
+  const [tab, setTab] = useState<AdminTab>(normalizedInitial);
   const [demoFilter, setDemoFilter] = useState<'all' | 'real' | 'demo'>('all');
   const [daysFilter, setDaysFilter] = useState('365');
   const [partnerFilter, setPartnerFilter] = useState('');
@@ -59,36 +69,44 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
   const [overview, setOverview] = useState<AnyRow | null>(null);
   const [crmData, setCrmData] = useState<{ leads: AnyRow[]; activities: AnyRow[]; sellers: AnyRow[] } | null>(null);
   const [commData, setCommData] = useState<AnyRow | null>(null);
+  const [customersList, setCustomersList] = useState<AnyRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Simulador de cenários comerciais (Seção 19)
+  // Simulador de cenários comerciais
   const [scVolume, setScVolume] = useState(25);
   const [scAvgTicket, setScAvgTicket] = useState(3800);
   const [scCommPct, setScCommPct] = useState(18);
-  const [scRepassePct, setScRepassePct] = useState(35);
-  const [scClawbackPct, setScClawbackPct] = useState(6);
+  const scRepassePct = 35;
+  const scClawbackPct = 6;
 
-  // Form nova integração
-  const [intName, setIntName] = useState('');
-  const [intSlug, setIntSlug] = useState('');
-  const [intPartnerId, setIntPartnerId] = useState('');
-  const [intModality, setIntModality] = useState<'api_automated' | 'partner_redirect' | 'whatsapp_business'>('api_automated');
-  const [intEndpoint, setIntEndpoint] = useState('');
-  const [intAuthType, setIntAuthType] = useState<'bearer' | 'api_key' | 'none'>('bearer');
-  const [intSecret, setIntSecret] = useState('');
-
-  // Form novo parceiro
-  const [newPartnerName, setNewPartnerName] = useState('');
-  const [newPartnerLegal, setNewPartnerLegal] = useState('');
-  const [newPartnerCnpj, setNewPartnerCnpj] = useState('');
-  const [newPartnerType, setNewPartnerType] = useState<'insurer' | 'consortium_admin' | 'financial_partner'>('insurer');
-  const [newPartnerEmail, setNewPartnerEmail] = useState('');
-
-  // Form atividade CRM
+  // Forms CRM: atividade, novo lead, novo cliente PF/PJ
   const [actLeadId, setActLeadId] = useState('');
   const [actTitle, setActTitle] = useState('');
-  const [actType, setActType] = useState<'note' | 'call' | 'whatsapp' | 'task' | 'reminder'>('call');
+  const [actType, setActType] = useState<'note' | 'call' | 'whatsapp' | 'task' | 'reminder' | 'meeting'>('call');
+  const [actDueAt, setActDueAt] = useState('');
+
+  const [leadName, setLeadName] = useState('');
+  const [leadEmail, setLeadEmail] = useState('');
+  const [leadPhone, setLeadPhone] = useState('');
+  const [leadCatSlug, setLeadCatSlug] = useState('seguro-auto');
+  const [leadVal, setLeadVal] = useState('');
+
+  const [custName, setCustName] = useState('');
+  const [custType, setCustType] = useState<'PF' | 'PJ'>('PF');
+  const [custDoc, setCustDoc] = useState('');
+  const [custEmail, setCustEmail] = useState('');
+  const [custPhone, setCustPhone] = useState('');
+  const [custSegment, setCustSegment] = useState('geral');
+
+  // Form nova regra comercial de comissão
+  const [rulePartnerId, setRulePartnerId] = useState('');
+  const [ruleName, setRuleName] = useState('');
+  const [ruleType, setRuleType] = useState<'percentage' | 'fixed' | 'percentage_received_commission' | 'recurring'>('percentage');
+  const [rulePct, setRulePct] = useState('15');
+  const [ruleFixed, setRuleFixed] = useState('');
+  const [ruleInstallments, setRuleInstallments] = useState('1');
+  const [ruleRepasse, setRuleRepasse] = useState('30');
 
   async function loadAll() {
     setLoading(true);
@@ -101,22 +119,65 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
         ...(segmentFilter ? { segment: segmentFilter } : {}),
       }).toString();
 
-      const [ovRes, crmRes, cmRes] = await Promise.all([
+      const [ovRes, crmRes, cmRes, cuRes] = await Promise.all([
         fetch(`/api/admin/overview?${qs}`),
         fetch(`/api/crm/leads?demo=${demoFilter}${partnerFilter ? `&partnerId=${partnerFilter}` : ''}${sellerFilter ? `&sellerId=${sellerFilter}` : ''}`),
         fetch(`/api/commissions?demo=${demoFilter}${partnerFilter ? `&partnerId=${partnerFilter}` : ''}`),
+        fetch('/api/crm/customers'),
       ]);
-      if (ovRes.ok) setOverview(await ovRes.json());
+      if (ovRes.ok) {
+        const ovJson = await ovRes.json();
+        setOverview(ovJson);
+        if (ovJson.partners?.[0]) setRulePartnerId((prev) => prev || ovJson.partners[0].id);
+      }
       if (crmRes.ok) setCrmData(await crmRes.json());
       if (cmRes.ok) setCommData(await cmRes.json());
+      if (cuRes.ok) {
+        const cuJson = await cuRes.json();
+        setCustomersList(cuJson.customers || []);
+      }
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    (async () => {
+      try {
+        const qs = new URLSearchParams({
+          demo: demoFilter,
+          days: daysFilter,
+          ...(partnerFilter ? { partnerId: partnerFilter } : {}),
+          ...(sellerFilter ? { sellerId: sellerFilter } : {}),
+          ...(segmentFilter ? { segment: segmentFilter } : {}),
+        }).toString();
+
+        const [ovRes, crmRes, cmRes, cuRes] = await Promise.all([
+          fetch(`/api/admin/overview?${qs}`),
+          fetch(`/api/crm/leads?demo=${demoFilter}${partnerFilter ? `&partnerId=${partnerFilter}` : ''}${sellerFilter ? `&sellerId=${sellerFilter}` : ''}`),
+          fetch(`/api/commissions?demo=${demoFilter}${partnerFilter ? `&partnerId=${partnerFilter}` : ''}`),
+          fetch('/api/crm/customers'),
+        ]);
+        if (!active) return;
+        if (ovRes.ok) {
+          const ovJson = await ovRes.json();
+          setOverview(ovJson);
+          if (ovJson.partners?.[0]) setRulePartnerId((prev) => prev || ovJson.partners[0].id);
+        }
+        if (crmRes.ok) setCrmData(await crmRes.json());
+        if (cmRes.ok) setCommData(await cmRes.json());
+        if (cuRes.ok) {
+          const cuJson = await cuRes.json();
+          setCustomersList(cuJson.customers || []);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [demoFilter, daysFilter, partnerFilter, sellerFilter, segmentFilter]);
 
   async function moveLead(leadId: string, stage: string) {
@@ -140,6 +201,30 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
     await loadAll();
   }
 
+  async function reactivateLead(leadId: string) {
+    const res = await fetch('/api/crm/leads', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leadId, reactivate: true }),
+    });
+    if (res.ok) {
+      setToast({ type: 'ok', text: 'Oportunidade reativada (Perdido → Negociação) e auditada.' });
+      await loadAll();
+    }
+  }
+
+  async function completeActivity(leadId: string, activityId: string) {
+    const res = await fetch('/api/crm/leads', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leadId, completeActivityId: activityId }),
+    });
+    if (res.ok) {
+      setToast({ type: 'ok', text: 'Tarefa/lembrete concluído.' });
+      await loadAll();
+    }
+  }
+
   async function reassignLead(leadId: string, assignedSellerId: string) {
     const res = await fetch('/api/crm/leads', {
       method: 'PATCH',
@@ -160,22 +245,90 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         leadId: actLeadId,
-        activity: { activityType: actType, title: actTitle },
+        activity: {
+          activityType: actType,
+          title: actTitle,
+          dueAt: actDueAt ? new Date(actDueAt).toISOString() : null,
+        },
       }),
     });
     if (res.ok) {
       setActTitle('');
+      setActDueAt('');
       setToast({ type: 'ok', text: 'Atividade registrada no histórico do lead.' });
       await loadAll();
     }
   }
 
-  async function updateCommission(commissionId: string, action: 'approve' | 'mark_received' | 'clawback', installmentId?: string) {
+  async function handleCreateManualLead(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/crm/leads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        categorySlug: leadCatSlug,
+        fullName: leadName,
+        email: leadEmail,
+        phone: leadPhone || null,
+        estimatedValueReais: Number(leadVal || 0),
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setToast({ type: 'err', text: json.error || 'Erro ao criar oportunidade.' });
+      return;
+    }
+    setLeadName('');
+    setLeadEmail('');
+    setLeadPhone('');
+    setLeadVal('');
+    setToast({ type: 'ok', text: 'Oportunidade comercial criada no CRM.' });
+    await loadAll();
+  }
+
+  async function handleCreateCustomer(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/crm/customers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: custName,
+        personType: custType,
+        cpfCnpj: custDoc || null,
+        email: custEmail,
+        phone: custPhone || null,
+        segmentTag: custSegment,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setToast({ type: 'err', text: json.error || 'Erro ao cadastrar cliente.' });
+      return;
+    }
+    setCustName('');
+    setCustDoc('');
+    setCustEmail('');
+    setCustPhone('');
+    setToast({ type: 'ok', text: `Cliente ${custType} cadastrado e segmentado no banco.` });
+    await loadAll();
+  }
+
+  async function updateCommission(
+    commissionId: string,
+    action: 'approve' | 'mark_received' | 'clawback' | 'reconcile',
+    installmentId?: string
+  ) {
     let reason: string | undefined;
+    let reconciliationRef: string | undefined;
     if (action === 'clawback') {
       const r = window.prompt('Motivo do estorno/cancelamento:');
       if (!r) return;
       reason = r;
+    }
+    if (action === 'reconcile') {
+      const ref = window.prompt('Informe a referência do extrato/borderô de conciliação:');
+      if (!ref || ref.trim().length < 2) return;
+      reconciliationRef = ref.trim();
     }
     const res = await fetch('/api/commissions', {
       method: 'PATCH',
@@ -185,6 +338,7 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
         action: installmentId ? 'pay_installment' : action,
         installmentId,
         reason,
+        reconciliationRef,
       }),
     });
     const json = await res.json();
@@ -196,31 +350,55 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
     await loadAll();
   }
 
-  async function runAdminAction(payload: Record<string, unknown>, okMsg: string) {
-    setToast(null);
-    const res = await fetch('/api/admin/manage', {
+  async function handleCreateCommissionRule(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/commissions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        partnerId: rulePartnerId,
+        ruleName,
+        ruleType,
+        commissionPct: ruleType === 'fixed' ? null : Number(rulePct),
+        fixedAmountReais: ruleType === 'fixed' ? Number(ruleFixed) : null,
+        installmentsCount: Number(ruleInstallments),
+        defaultSellerRepassePct: Number(ruleRepasse),
+      }),
     });
     const json = await res.json();
     if (!res.ok) {
-      setToast({ type: 'err', text: json.error || 'Falha na operação.' });
-      return false;
+      setToast({ type: 'err', text: json.error || 'Erro ao cadastrar regra comercial.' });
+      return;
     }
-    setToast({ type: 'ok', text: json.note ? `${okMsg} — ${json.note}` : okMsg });
+    setRuleName('');
+    setToast({ type: 'ok', text: 'Regra comercial de comissão cadastrada no banco.' });
     await loadAll();
-    return true;
   }
 
-  // Cálculo do simulador de cenários comerciais (Seção 19)
+  async function handleConfirmContract(contractId: string) {
+    const code = window.prompt('Informe o código/protocolo oficial de emissão confirmado pelo parceiro:');
+    if (!code || code.trim().length < 3) return;
+    const res = await fetch(`/api/contracts/${contractId}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'confirm', confirmationCode: code.trim() }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      setToast({ type: 'err', text: json.error || 'Falha ao confirmar emissão do contrato.' });
+      return;
+    }
+    setToast({ type: 'ok', text: 'Contratação confirmada oficialmente pelo parceiro e ativada!' });
+    await loadAll();
+  }
+
   const monthlyGrossRevenue = scVolume * scAvgTicket * (scCommPct / 100);
   const monthlyClawback = monthlyGrossRevenue * (scClawbackPct / 100);
   const monthlyRepasse = (monthlyGrossRevenue - monthlyClawback) * (scRepassePct / 100);
   const monthlyNetMargin = monthlyGrossRevenue - monthlyClawback - monthlyRepasse;
 
   if (loading && !overview) {
-    return <div className="p-12 text-center text-sm text-slate-500">Carregando Painel Super Administrador...</div>;
+    return <div className="p-12 text-center text-sm text-slate-500">Carregando Painel Administrativo...</div>;
   }
 
   const kpis = overview?.kpis || {};
@@ -230,6 +408,10 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
     Pendente: Number(p.pending_cents || 0) / 100,
   }));
 
+  const pendingConfirmationContracts = (overview?.contracts || []).filter(
+    (c: AnyRow) => c.partner_confirmation_status === 'awaiting_partner_confirmation' && c.status !== 'cancelled'
+  );
+
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {/* Header & Filtros Globais */}
@@ -237,10 +419,10 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[#14B8A6]">
-              Centro de Comando PROTEGE+ • Super Administrador
+              Centro de Comando PROTEGE+ • Plataforma SaaS Operacional
             </p>
             <h1 className="text-2xl sm:text-3xl font-extrabold mt-0.5">
-              Gestão Comercial, CRM, Comissões e Conformidade SUSEP 2026
+              Administração Geral, CRM, Central de Parcerias, Integrações e Comissões
             </h1>
           </div>
           <button
@@ -260,9 +442,9 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
             onChange={(e) => setDemoFilter(e.target.value as 'all' | 'real' | 'demo')}
             className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
           >
-            <option value="all">Escopo: Todos (Real + DEMO)</option>
+            <option value="all">Escopo: Todos (Real + Referência)</option>
             <option value="real">Somente Operação Real</option>
-            <option value="demo">Somente Dados DEMO</option>
+            <option value="demo">Somente Dados de Homologação</option>
           </select>
           <select
             aria-label="Filtro período"
@@ -313,12 +495,12 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
       {/* Navegação por Abas */}
       <div className="flex flex-wrap gap-2">
         {[
-          { key: 'dashboard', label: 'Dashboard Executivo', icon: LayoutDashboard },
-          { key: 'crm', label: `CRM Kanban 11 Etapas (${crmData?.leads?.length ?? 0})`, icon: Kanban },
-          { key: 'comissoes', label: 'Comissões & Lucratividade', icon: DollarSign },
-          { key: 'gestao', label: 'Parceiros, Produtos & SUSEP', icon: Building2 },
-          { key: 'integracoes', label: 'Integrações & Webhooks', icon: Plug },
-          { key: 'compliance', label: 'Segurança, SUSEP 2026 & Auditoria', icon: ShieldCheck },
+          { key: 'dashboard', label: 'Dashboard & Relatórios (CSV/PDF)', icon: LayoutDashboard },
+          { key: 'crm', label: `CRM & Clientes (${crmData?.leads?.length ?? 0})`, icon: Kanban },
+          { key: 'parcerias', label: `Central de Parcerias (${overview?.partners?.length ?? 0})`, icon: Building2 },
+          { key: 'comissoes', label: 'Vendas, Comissões & Conciliação', icon: DollarSign },
+          { key: 'integracoes', label: 'Central de Integrações & Fila', icon: Plug },
+          { key: 'compliance', label: 'RBAC (9 Perfis), FAQ & SUSEP 2026', icon: ShieldCheck },
         ].map((t) => (
           <button
             key={t.key}
@@ -344,33 +526,54 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
         </div>
       )}
 
-      {/* ==================== ABA 1: DASHBOARD EXECUTIVO ==================== */}
+      {/* ==================== ABA 1: DASHBOARD EXECUTIVO & 12 RELATÓRIOS ==================== */}
       {tab === 'dashboard' && (
         <div className="space-y-6">
-          {/* KPIs Financeiros com separação rigorosa Prevista vs Recebida (Seção 10) */}
+          {/* Alertas Operacionais Reais */}
+          {(kpis.failing_integrations > 0 || kpis.pending_contracts > 0 || kpis.unread_contacts > 0) && (
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  Alertas operacionais: {kpis.pending_contracts ?? 0} contrato(s) aguardando confirmação do parceiro • {kpis.failing_integrations ?? 0} integração(ões) com falha/expirada • {kpis.unread_contacts ?? 0} mensagem(ns) de contato nova(s).
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-xs">
+            {[
+              { label: 'Clientes', val: kpis.total_customers ?? 0 },
+              { label: 'Leads', val: kpis.total_leads ?? 0 },
+              { label: 'Cotações', val: kpis.total_quotes ?? 0 },
+              { label: 'Propostas Abertas', val: kpis.open_proposals ?? 0 },
+              { label: 'Vendas Ativas', val: kpis.active_contracts ?? 0 },
+              { label: 'Conversão', val: `${kpis.conversionRate ?? 0}%` },
+              { label: 'Parceiros Ativos', val: kpis.active_partners ?? 0 },
+              { label: 'Aguard. Confirm.', val: kpis.pending_contracts ?? 0 },
+            ].map((item) => (
+              <div key={item.label} className="protege-card p-3.5">
+                <p className="text-[11px] text-slate-500 font-semibold">{item.label}</p>
+                <p className="text-xl font-extrabold text-[#0B1F3A] tabular-nums mt-0.5">{item.val}</p>
+              </div>
+            ))}
+          </div>
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="protege-card p-5">
               <p className="text-xs font-semibold text-slate-500">Volume de Vendas Ativas</p>
-              <p className="text-2xl font-extrabold text-[#0B1F3A] mt-1 tabular-nums">
-                {formatBRL(kpis.gross_sales_cents)}
-              </p>
+              <p className="text-2xl font-extrabold text-[#0B1F3A] mt-1 tabular-nums">{formatBRL(kpis.gross_sales_cents)}</p>
               <p className="text-[11px] text-slate-500 mt-1">
-                {kpis.active_contracts ?? 0} contratos ativos • {kpis.cancelled_contracts ?? 0} cancelados
+                {kpis.active_contracts ?? 0} confirmados • {kpis.cancelled_contracts ?? 0} cancelados
               </p>
             </div>
-
             <div className="protege-card p-5 border-l-4 border-l-emerald-500">
-              <p className="text-xs font-semibold text-emerald-800">Comissões Recebidas (Caixa Real)</p>
-              <p className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
-                {formatBRL(kpis.received_cents)}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Dinheiro efetivamente liquidado pelos parceiros
-              </p>
+              <p className="text-xs font-semibold text-emerald-800">Receita Confirmada (Caixa Real)</p>
+              <p className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">{formatBRL(kpis.received_cents)}</p>
+              <p className="text-[11px] text-slate-500 mt-1">Dinheiro efetivamente liquidado pelos parceiros</p>
             </div>
-
             <div className="protege-card p-5 border-l-4 border-l-amber-500">
-              <p className="text-xs font-semibold text-amber-800">Comissões Previstas + Aprovadas</p>
+              <p className="text-xs font-semibold text-amber-800">Receita Prevista + Aprovada</p>
               <p className="text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">
                 {formatBRL(Number(kpis.expected_cents || 0) + Number(kpis.approved_cents || 0))}
               </p>
@@ -378,20 +581,14 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
                 Prevista: {formatBRL(kpis.expected_cents)} • Aprovada: {formatBRL(kpis.approved_cents)}
               </p>
             </div>
-
             <div className="protege-card p-5 border-l-4 border-l-rose-500">
               <p className="text-xs font-semibold text-rose-800">Estornos / Chargebacks</p>
-              <p className="text-2xl font-extrabold text-rose-700 mt-1 tabular-nums">
-                {formatBRL(kpis.clawback_cents)}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Leads: {kpis.total_leads ?? 0} • Conversão: <strong>{kpis.conversionRate ?? 0}%</strong>
-              </p>
+              <p className="text-2xl font-extrabold text-rose-700 mt-1 tabular-nums">{formatBRL(kpis.clawback_cents)}</p>
+              <p className="text-[11px] text-slate-500 mt-1">Líquida acumulada: <strong>{formatBRL(kpis.net_cents)}</strong></p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Gráfico Recharts Comissões por Parceiro */}
             <div className="lg:col-span-7 protege-card p-6 space-y-4">
               <h2 className="text-base font-extrabold text-[#0B1F3A]">
                 Eficiência de Parceiros — Comissões Recebidas vs. Pendentes (R$)
@@ -410,7 +607,6 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
               </div>
             </div>
 
-            {/* Desempenho dos Vendedores */}
             <div className="lg:col-span-5 protege-card p-6 space-y-4">
               <h2 className="text-base font-extrabold text-[#0B1F3A]">Desempenho dos Vendedores e Corretores</h2>
               <div className="space-y-3">
@@ -432,38 +628,11 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
             </div>
           </div>
 
-          {/* Produtos mais vendidos */}
-          <div className="protege-card p-6 space-y-3">
-            <h2 className="text-base font-extrabold text-[#0B1F3A]">Produtos Mais Vendidos</h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-3">Produto</th>
-                    <th className="py-2 pr-3">Segmento</th>
-                    <th className="py-2 pr-3">Vendas</th>
-                    <th className="py-2 pr-3">Volume Comercializado</th>
-                    <th className="py-2 text-right">Comissão Recebida</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {(overview?.topProducts || []).map((p: AnyRow, idx: number) => (
-                    <tr key={idx}>
-                      <td className="py-2.5 pr-3 font-bold text-[#0B1F3A]">{p.name}</td>
-                      <td className="py-2.5 pr-3">{p.segment}</td>
-                      <td className="py-2.5 pr-3 font-semibold">{p.sales_count}</td>
-                      <td className="py-2.5 pr-3 tabular-nums">{formatBRL(p.volume_cents)}</td>
-                      <td className="py-2.5 text-right font-bold text-emerald-700 tabular-nums">{formatBRL(p.received_commission_cents)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <AdminReportsSection demoFilter={demoFilter} daysFilter={daysFilter} />
         </div>
       )}
 
-      {/* ==================== ABA 2: CRM KANBAN (11 ETAPAS) ==================== */}
+      {/* ==================== ABA 2: CRM KANBAN 11 ETAPAS + CLIENTES PF/PJ ==================== */}
       {tab === 'crm' && (
         <div className="space-y-6">
           <div className="overflow-x-auto kanban-scroll pb-4">
@@ -473,13 +642,11 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
                 return (
                   <div key={st.code} className="w-72 shrink-0 rounded-2xl bg-slate-100/90 border border-slate-200 p-3 space-y-2.5">
                     <div className="flex items-center justify-between px-1">
-                      <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${st.color}`}>
-                        {st.label}
-                      </span>
+                      <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${st.color}`}>{st.label}</span>
                       <span className="text-xs font-extrabold text-slate-600 tabular-nums">{stageLeads.length}</span>
                     </div>
 
-                    <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-0.5">
+                    <div className="space-y-2.5 max-h-[440px] overflow-y-auto pr-0.5">
                       {stageLeads.length === 0 ? (
                         <p className="text-[11px] text-slate-400 text-center py-6">Sem leads nesta etapa</p>
                       ) : (
@@ -488,19 +655,22 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
                             <div className="flex items-start justify-between gap-1">
                               <p className="font-bold text-[#0B1F3A] leading-tight">{lead.full_name}</p>
                               {lead.is_demo && (
-                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold shrink-0">
-                                  DEMO
-                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold shrink-0">DEMO</span>
                               )}
                             </div>
                             <p className="text-[11px] text-slate-600">{lead.category_name}</p>
-                            <p className="text-[11px] font-bold text-[#155EEF] tabular-nums">
-                              {formatBRL(lead.estimated_value_cents)}
-                            </p>
+                            <p className="text-[11px] font-bold text-[#155EEF] tabular-nums">{formatBRL(lead.estimated_value_cents)}</p>
                             {lead.loss_reason && (
-                              <p className="text-[10px] text-rose-700 bg-rose-50 rounded p-1.5">
-                                Motivo perda: {lead.loss_reason}
-                              </p>
+                              <p className="text-[10px] text-rose-700 bg-rose-50 rounded p-1.5">Motivo perda: {lead.loss_reason}</p>
+                            )}
+                            {lead.stage === 'perdido' && (
+                              <button
+                                type="button"
+                                onClick={() => reactivateLead(lead.id)}
+                                className="w-full inline-flex items-center justify-center gap-1 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px] hover:bg-emerald-100"
+                              >
+                                <RotateCcw className="w-3 h-3" /> Reativar Oportunidade
+                              </button>
                             )}
                             <div className="space-y-1.5 pt-1 border-t border-slate-100">
                               <select
@@ -535,51 +705,144 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
             </div>
           </div>
 
-          {/* Registro de Tarefa / Histórico de Contato */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form onSubmit={addLeadActivity} className="lg:col-span-5 protege-card p-5 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Registrar Contato, Tarefa ou Lembrete</h3>
-              <select value={actLeadId} onChange={(e) => setActLeadId(e.target.value)} required className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+          {/* Nova Oportunidade + Cadastro Cliente PF/PJ + Agenda/Atividades */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
+            <form onSubmit={handleCreateManualLead} className="lg:col-span-4 protege-card p-5 space-y-2.5">
+              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Nova Oportunidade no Funil</h3>
+              <input required value={leadName} onChange={(e) => setLeadName(e.target.value)} placeholder="Nome do cliente / empresa *" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <input required type="email" value={leadEmail} onChange={(e) => setLeadEmail(e.target.value)} placeholder="E-mail *" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <input value={leadPhone} onChange={(e) => setLeadPhone(e.target.value)} placeholder="Telefone / WhatsApp" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <select value={leadCatSlug} onChange={(e) => setLeadCatSlug(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                {(overview?.categories || []).map((c: AnyRow) => (
+                  <option key={c.slug} value={c.slug}>{c.name}</option>
+                ))}
+              </select>
+              <input type="number" value={leadVal} onChange={(e) => setLeadVal(e.target.value)} placeholder="Valor estimado (R$)" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <button type="submit" className="w-full py-2 rounded-xl bg-[#155EEF] text-white font-semibold hover:bg-[#0E4BC7]">
+                Criar Oportunidade
+              </button>
+            </form>
+
+            <form onSubmit={handleCreateCustomer} className="lg:col-span-4 protege-card p-5 space-y-2.5">
+              <h3 className="text-sm font-extrabold text-[#0B1F3A] flex items-center gap-1.5">
+                <UserPlus className="w-4 h-4 text-[#0D9488]" /> Cadastrar Cliente PF / PJ ({customersList.length})
+              </h3>
+              <div className="grid grid-cols-3 gap-2">
+                <select value={custType} onChange={(e) => setCustType(e.target.value as 'PF' | 'PJ')} className="px-2.5 py-2 rounded-xl border border-slate-300 bg-white">
+                  <option value="PF">PF</option>
+                  <option value="PJ">PJ</option>
+                </select>
+                <input required value={custName} onChange={(e) => setCustName(e.target.value)} placeholder="Nome / Razão Social *" className="col-span-2 px-3 py-2 rounded-xl border border-slate-300" />
+              </div>
+              <input value={custDoc} onChange={(e) => setCustDoc(e.target.value)} placeholder="CPF ou CNPJ" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <input required type="email" value={custEmail} onChange={(e) => setCustEmail(e.target.value)} placeholder="E-mail *" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <div className="grid grid-cols-2 gap-2">
+                <input value={custPhone} onChange={(e) => setCustPhone(e.target.value)} placeholder="Telefone" className="px-3 py-2 rounded-xl border border-slate-300" />
+                <select value={custSegment} onChange={(e) => setCustSegment(e.target.value)} className="px-2.5 py-2 rounded-xl border border-slate-300 bg-white">
+                  <option value="geral">Segmento: Geral</option>
+                  <option value="pf_auto">PF Auto/Moto</option>
+                  <option value="pf_familia">PF Família/Vida</option>
+                  <option value="pj_pme">PJ PME/Empresarial</option>
+                  <option value="investidor_consorcio">Consórcio/Imóveis</option>
+                </select>
+              </div>
+              <button type="submit" className="w-full py-2 rounded-xl bg-[#0D9488] text-white font-semibold hover:bg-teal-700">
+                Salvar Cliente no CRM
+              </button>
+            </form>
+
+            <form onSubmit={addLeadActivity} className="lg:col-span-4 protege-card p-5 space-y-2.5">
+              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Agenda, Tarefa, Ligação ou Lembrete</h3>
+              <select value={actLeadId} onChange={(e) => setActLeadId(e.target.value)} required className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
                 <option value="">Selecione o lead...</option>
                 {(crmData?.leads || []).map((l) => (
                   <option key={l.id} value={l.id}>{l.full_name} ({l.category_name})</option>
                 ))}
               </select>
-              <select value={actType} onChange={(e) => setActType(e.target.value as 'note' | 'call' | 'whatsapp' | 'task' | 'reminder')} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+              <select value={actType} onChange={(e) => setActType(e.target.value as typeof actType)} className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
                 <option value="call">Ligação realizada</option>
-                <option value="whatsapp">Contato WhatsApp</option>
-                <option value="task">Tarefa agendada</option>
+                <option value="whatsapp">Mensagem WhatsApp</option>
+                <option value="meeting">Reunião agendada</option>
+                <option value="task">Tarefa comercial</option>
                 <option value="reminder">Lembrete de retorno</option>
-                <option value="note">Anotação comercial</option>
+                <option value="note">Anotação</option>
               </select>
-              <input type="text" required value={actTitle} onChange={(e) => setActTitle(e.target.value)} placeholder="Descrição do contato ou tarefa..." className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-              <button type="submit" className="px-4 py-2 rounded-xl bg-[#155EEF] text-white text-xs font-semibold">
-                Salvar no Histórico
+              <input type="datetime-local" value={actDueAt} onChange={(e) => setActDueAt(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <input type="text" required value={actTitle} onChange={(e) => setActTitle(e.target.value)} placeholder="Descrição da atividade..." className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <button type="submit" className="w-full py-2 rounded-xl bg-[#0B1F3A] text-white font-semibold hover:bg-[#155EEF]">
+                Registrar na Agenda
               </button>
             </form>
+          </div>
 
-            <div className="lg:col-span-7 protege-card p-5 space-y-2">
-              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Atividades Recentes do Funil</h3>
-              <div className="space-y-2 max-h-56 overflow-y-auto text-xs">
-                {(crmData?.activities || []).map((a) => (
-                  <div key={a.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between gap-2">
-                    <div>
-                      <span className="font-bold text-[#0B1F3A]">[{a.activity_type}]</span> {a.title}
-                      {a.description && <p className="text-[11px] text-slate-600">{a.description}</p>}
-                    </div>
-                    <span className="text-[10px] text-slate-400 shrink-0">{formatDateTimeBR(a.created_at)}</span>
+          <div className="protege-card p-5 space-y-2 text-xs">
+            <h3 className="text-sm font-extrabold text-[#0B1F3A]">Atividades e Agenda Recente do CRM</h3>
+            <div className="space-y-1.5 max-h-52 overflow-y-auto">
+              {(crmData?.activities || []).map((a) => (
+                <div key={a.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-[#0B1F3A]">[{a.activity_type}]</span>{' '}
+                    <span className={a.completed_at ? 'line-through text-slate-400' : ''}>{a.title}</span>
+                    {a.due_at && <span className="ml-2 text-[10px] text-[#155EEF]">Prazo: {formatDateTimeBR(a.due_at)}</span>}
                   </div>
-                ))}
-              </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {!a.completed_at && ['task', 'reminder', 'meeting'].includes(a.activity_type) && (
+                      <button
+                        type="button"
+                        onClick={() => completeActivity(a.lead_id, a.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold"
+                      >
+                        <CheckSquare className="w-3 h-3" /> Concluir
+                      </button>
+                    )}
+                    <span className="text-[10px] text-slate-400">{formatDateTimeBR(a.created_at)}</span>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
       )}
 
-      {/* ==================== ABA 3: COMISSÕES, LUCRATIVIDADE & CENÁRIOS ==================== */}
+      {/* ==================== ABA 3: CENTRAL DE PARCERIAS ==================== */}
+      {tab === 'parcerias' && (
+        <AdminPartnershipsTab
+          onNotify={(type, text) => {
+            setToast({ type, text });
+            if (type === 'ok') loadAll();
+          }}
+        />
+      )}
+
+      {/* ==================== ABA 4: VENDAS, COMISSÕES, CONTAS A RECEBER & CONCILIAÇÃO ==================== */}
       {tab === 'comissoes' && commData && (
         <div className="space-y-6">
-          {/* 5 Estados Financeiros Separados */}
+          {/* Contratos Aguardando Confirmação Verificável do Parceiro (Seção 3.6) */}
+          {pendingConfirmationContracts.length > 0 && (
+            <div className="protege-card p-5 border-l-4 border-l-amber-500 space-y-3 text-xs">
+              <h2 className="text-sm font-extrabold text-[#0B1F3A]">
+                Contratos Aguardando Confirmação Verificável do Parceiro ({pendingConfirmationContracts.length})
+              </h2>
+              <div className="space-y-2">
+                {pendingConfirmationContracts.map((ct: AnyRow) => (
+                  <div key={ct.id} className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-[#0B1F3A]">{ct.contract_number} — {ct.product_name} ({ct.partner_name})</p>
+                      <p className="text-slate-600">Cliente: {ct.customer_name} • Valor: {formatBRL(ct.total_value_cents)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmContract(ct.id)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800"
+                    >
+                      Confirmar Emissão Verificável
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div className="protege-card p-4">
               <p className="text-[11px] text-slate-500 font-semibold">1. Contratadas</p>
@@ -603,9 +866,8 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
             </div>
           </div>
 
-          {/* Livro Razão de Comissões */}
           <div className="protege-card p-6 space-y-4">
-            <h2 className="text-base font-extrabold text-[#0B1F3A]">Controle de Comissões, Parcelas, Repasses e Estornos</h2>
+            <h2 className="text-base font-extrabold text-[#0B1F3A]">Livro Razão de Comissões, Conciliação e Estornos</h2>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
@@ -614,8 +876,8 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
                     <th className="py-2 pr-3">Regra</th>
                     <th className="py-2 pr-3">Contratada</th>
                     <th className="py-2 pr-3">Recebida</th>
-                    <th className="py-2 pr-3">Repasse</th>
                     <th className="py-2 pr-3">Líquida</th>
+                    <th className="py-2 pr-3">Conciliação</th>
                     <th className="py-2 pr-3">Situação</th>
                     <th className="py-2 text-right">Operações</th>
                   </tr>
@@ -627,45 +889,44 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
                       <tr key={cm.id}>
                         <td className="py-3 pr-3">
                           <p className="font-bold text-[#0B1F3A]">{cm.contract_number} — {cm.product_name}</p>
-                          <p className="text-[11px] text-slate-500">{cm.partner_name} • Cliente: {cm.customer_name}</p>
+                          <p className="text-[11px] text-slate-500">{cm.partner_name} • {cm.customer_name}</p>
                         </td>
                         <td className="py-3 pr-3">
-                          {cm.rule_type === 'percentage' ? `${formatPercentBR(cm.commission_rate_pct)}` : 'Valor Fixo'}
+                          {cm.rule_type === 'fixed' ? 'Valor Fixo' : `${formatPercentBR(cm.commission_rate_pct)} (${cm.rule_type})`}
                         </td>
                         <td className="py-3 pr-3 tabular-nums font-semibold">{formatBRL(cm.contracted_amount_cents)}</td>
                         <td className="py-3 pr-3 tabular-nums font-bold text-emerald-700">{formatBRL(cm.received_amount_cents)}</td>
-                        <td className="py-3 pr-3 tabular-nums">{formatBRL(cm.seller_repasse_cents)}</td>
                         <td className="py-3 pr-3 tabular-nums font-bold">{formatBRL(cm.net_amount_cents)}</td>
+                        <td className="py-3 pr-3 text-[11px]">
+                          {cm.reconciled_at ? (
+                            <span className="text-emerald-700 font-semibold">{cm.reconciliation_ref}</span>
+                          ) : (
+                            <span className="text-slate-400">Pendente</span>
+                          )}
+                        </td>
                         <td className="py-3 pr-3">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stMeta?.badge || ''}`}>
                             {stMeta?.label || cm.status}
                           </span>
                         </td>
-                        <td className="py-3 text-right space-x-1.5 whitespace-nowrap">
+                        <td className="py-3 text-right space-x-1 whitespace-nowrap">
                           {cm.status === 'prevista' && (
-                            <button
-                              type="button"
-                              onClick={() => updateCommission(cm.id, 'approve')}
-                              className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 font-semibold hover:bg-blue-100"
-                            >
+                            <button type="button" onClick={() => updateCommission(cm.id, 'approve')} className="px-2 py-1 rounded-lg bg-blue-50 text-blue-800 font-semibold">
                               Aprovar
                             </button>
                           )}
                           {(cm.status === 'prevista' || cm.status === 'aprovada') && (
-                            <button
-                              type="button"
-                              onClick={() => updateCommission(cm.id, 'mark_received')}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
-                            >
-                              Confirmar Caixa
+                            <button type="button" onClick={() => updateCommission(cm.id, 'mark_received')} className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-semibold">
+                              Caixa
+                            </button>
+                          )}
+                          {cm.status === 'recebida' && !cm.reconciled_at && (
+                            <button type="button" onClick={() => updateCommission(cm.id, 'reconcile')} className="px-2 py-1 rounded-lg bg-[#0B1F3A] text-white font-semibold">
+                              Conciliar
                             </button>
                           )}
                           {cm.status !== 'estornada' && (
-                            <button
-                              type="button"
-                              onClick={() => updateCommission(cm.id, 'clawback')}
-                              className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 font-semibold hover:bg-rose-50"
-                            >
+                            <button type="button" onClick={() => updateCommission(cm.id, 'clawback')} className="px-2 py-1 rounded-lg border border-rose-200 text-rose-700 font-semibold">
                               Estornar
                             </button>
                           )}
@@ -678,430 +939,116 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
             </div>
           </div>
 
-          {/* Regras por Parceiro + Simulador de Cenários Comerciais (Seção 19) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-6 protege-card p-6 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Regras Comerciais por Parceiro × Produto</h3>
-              {commData.rules.map((r: AnyRow) => (
-                <div key={r.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-[#0B1F3A]">{r.rule_name}</p>
-                    <p className="text-slate-500">{r.partner_name} • {r.installments_count}x • Janela estorno {r.clawback_window_days}d</p>
-                  </div>
-                  <span className="font-extrabold text-[#155EEF] tabular-nums shrink-0">
-                    {r.rule_type === 'percentage' ? formatPercentBR(r.commission_pct) : formatBRL(r.fixed_amount_cents)}
-                  </span>
-                </div>
-              ))}
-            </div>
-
+          {/* Contas a Receber + Regras Comerciais + Simulador */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
             <div className="lg:col-span-6 protege-card p-6 space-y-4">
-              <h3 className="text-sm font-extrabold text-[#0B1F3A] flex items-center gap-2">
-                <Calculator className="w-4 h-4 text-[#0D9488]" /> Simulador de Cenários Comerciais e Lucratividade
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                <div>
-                  <label className="text-slate-600 block mb-1">Vendas/mês</label>
-                  <input type="number" value={scVolume} onChange={(e) => setScVolume(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300" />
-                </div>
-                <div>
-                  <label className="text-slate-600 block mb-1">Ticket médio (R$)</label>
-                  <input type="number" value={scAvgTicket} onChange={(e) => setScAvgTicket(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300" />
-                </div>
-                <div>
-                  <label className="text-slate-600 block mb-1">Comissão média (%)</label>
-                  <input type="number" step="0.5" value={scCommPct} onChange={(e) => setScCommPct(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300" />
-                </div>
-                <div>
-                  <label className="text-slate-600 block mb-1">Repasse vendedor (%)</label>
-                  <input type="number" value={scRepassePct} onChange={(e) => setScRepassePct(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300" />
-                </div>
-                <div>
-                  <label className="text-slate-600 block mb-1">Taxa estorno (%)</label>
-                  <input type="number" value={scClawbackPct} onChange={(e) => setScClawbackPct(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300" />
-                </div>
+              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Regras Comerciais por Parceiro × Produto</h3>
+              <div className="space-y-2 max-h-44 overflow-y-auto">
+                {commData.rules.map((r: AnyRow) => (
+                  <div key={r.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-[#0B1F3A]">{r.rule_name}</p>
+                      <p className="text-slate-500">{r.partner_name} • {r.rule_type} • {r.installments_count}x</p>
+                    </div>
+                    <span className="font-extrabold text-[#155EEF] tabular-nums shrink-0">
+                      {r.rule_type === 'fixed' ? formatBRL(r.fixed_amount_cents) : formatPercentBR(r.commission_pct)}
+                    </span>
+                  </div>
+                ))}
               </div>
-              <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-[#0B1F3A] text-white text-xs">
-                <div>
-                  <p className="text-slate-300">Receita Bruta Mensal Est.</p>
-                  <p className="text-lg font-extrabold tabular-nums">{formatBRL(monthlyGrossRevenue * 100)}</p>
-                </div>
-                <div>
-                  <p className="text-slate-300">Margem Líquida Mensal Est.</p>
-                  <p className="text-lg font-extrabold text-[#14B8A6] tabular-nums">{formatBRL(monthlyNetMargin * 100)}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Estornos Est.: {formatBRL(monthlyClawback * 100)}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Repasses Est.: {formatBRL(monthlyRepasse * 100)}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* ==================== ABA 4: GESTÃO DE PARCEIROS, PRODUTOS E SUSEP ==================== */}
-      {tab === 'gestao' && overview && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Parceiros + Aprovação */}
-          <div className="lg:col-span-7 protege-card p-6 space-y-4">
-            <h2 className="text-base font-extrabold text-[#0B1F3A]">Parceiros, Seguradoras e Administradoras</h2>
-            <div className="space-y-2.5">
-              {overview.partners.map((pt: AnyRow) => (
-                <div key={pt.id} className="p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <form onSubmit={handleCreateCommissionRule} className="pt-3 border-t border-slate-200 space-y-2">
+                <p className="font-bold text-[#0B1F3A]">Cadastrar Nova Regra Comercial</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <select required value={rulePartnerId} onChange={(e) => setRulePartnerId(e.target.value)} className="px-2.5 py-2 rounded-xl border border-slate-300 bg-white">
+                    {(overview?.partners || []).map((p: AnyRow) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  <select value={ruleType} onChange={(e) => setRuleType(e.target.value as typeof ruleType)} className="px-2.5 py-2 rounded-xl border border-slate-300 bg-white">
+                    <option value="percentage">% sobre prêmio</option>
+                    <option value="fixed">Valor fixo por venda</option>
+                    <option value="percentage_received_commission">% sobre comissão recebida</option>
+                    <option value="recurring">Comissão recorrente</option>
+                  </select>
+                </div>
+                <input required value={ruleName} onChange={(e) => setRuleName(e.target.value)} placeholder="Nome da regra (ex.: Auto Frota 18%)" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+                <div className="grid grid-cols-3 gap-2">
+                  {ruleType === 'fixed' ? (
+                    <input type="number" step="0.01" required value={ruleFixed} onChange={(e) => setRuleFixed(e.target.value)} placeholder="Fixo R$" className="px-2.5 py-2 rounded-xl border border-slate-300" />
+                  ) : (
+                    <input type="number" step="0.1" required value={rulePct} onChange={(e) => setRulePct(e.target.value)} placeholder="Comissão %" className="px-2.5 py-2 rounded-xl border border-slate-300" />
+                  )}
+                  <input type="number" min="1" max="60" value={ruleInstallments} onChange={(e) => setRuleInstallments(e.target.value)} placeholder="Parcelas" className="px-2.5 py-2 rounded-xl border border-slate-300" />
+                  <input type="number" min="0" max="100" value={ruleRepasse} onChange={(e) => setRuleRepasse(e.target.value)} placeholder="Repasse %" className="px-2.5 py-2 rounded-xl border border-slate-300" />
+                </div>
+                <button type="submit" className="w-full py-2 rounded-xl bg-[#155EEF] text-white font-semibold hover:bg-[#0E4BC7]">
+                  Salvar Regra Comercial
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-6 space-y-5">
+              <div className="protege-card p-5 space-y-2.5">
+                <h3 className="text-sm font-extrabold text-[#0B1F3A]">
+                  Contas a Receber ({(commData.accountsReceivable || []).length} parcela(s) aberta(s))
+                </h3>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                  {(commData.accountsReceivable || []).map((inst: AnyRow) => (
+                    <div key={inst.id} className="p-2 rounded-lg bg-slate-50 border border-slate-200 flex justify-between">
+                      <span>Parcela {inst.installment_number}/{inst.total_installments} • Prev.: {formatDateBR(inst.expected_date)}</span>
+                      <strong className="tabular-nums text-amber-800">{formatBRL(inst.amount_cents)} ({inst.status})</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="protege-card p-5 space-y-3">
+                <h3 className="text-sm font-extrabold text-[#0B1F3A] flex items-center gap-2">
+                  <Calculator className="w-4 h-4 text-[#0D9488]" /> Simulador de Cenários Comerciais
+                </h3>
+                <div className="grid grid-cols-3 gap-2">
+                  <input type="number" value={scVolume} onChange={(e) => setScVolume(Number(e.target.value))} title="Vendas/mês" className="px-2.5 py-1.5 rounded-lg border border-slate-300" />
+                  <input type="number" value={scAvgTicket} onChange={(e) => setScAvgTicket(Number(e.target.value))} title="Ticket médio R$" className="px-2.5 py-1.5 rounded-lg border border-slate-300" />
+                  <input type="number" step="0.5" value={scCommPct} onChange={(e) => setScCommPct(Number(e.target.value))} title="Comissão %" className="px-2.5 py-1.5 rounded-lg border border-slate-300" />
+                </div>
+                <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#0B1F3A] text-white">
                   <div>
-                    <p className="font-bold text-[#0B1F3A]">{pt.name}</p>
-                    <p className="text-slate-500">{pt.partner_type} • {pt.cnpj} • {pt.regulatory_code || 'Sem código'}</p>
+                    <p className="text-slate-300">Receita Bruta Est.</p>
+                    <p className="text-base font-extrabold tabular-nums">{formatBRL(monthlyGrossRevenue * 100)}</p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pt.approval_status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                      {pt.approval_status}
-                    </span>
-                    {pt.approval_status !== 'approved' ? (
-                      <button
-                        type="button"
-                        onClick={() => runAdminAction({ action: 'partner_status', partnerId: pt.id, approvalStatus: 'approved' }, 'Parceiro aprovado')}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold"
-                      >
-                        Aprovar
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => runAdminAction({ action: 'partner_status', partnerId: pt.id, approvalStatus: 'suspended' }, 'Parceiro suspenso')}
-                        className="px-2.5 py-1 rounded-lg border border-slate-300 text-slate-700"
-                      >
-                        Suspender
-                      </button>
-                    )}
+                  <div>
+                    <p className="text-slate-300">Margem Líquida Est.</p>
+                    <p className="text-base font-extrabold text-[#14B8A6] tabular-nums">{formatBRL(monthlyNetMargin * 100)}</p>
                   </div>
                 </div>
-              ))}
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const ok = await runAdminAction(
-                  {
-                    action: 'create_partner',
-                    name: newPartnerName,
-                    legalName: newPartnerLegal,
-                    cnpj: newPartnerCnpj,
-                    partnerType: newPartnerType,
-                    regulatoryAuthority: newPartnerType === 'insurer' ? 'susep' : 'bcb',
-                    contactEmail: newPartnerEmail,
-                  },
-                  'Parceiro cadastrado para análise'
-                );
-                if (ok) {
-                  setNewPartnerName('');
-                  setNewPartnerLegal('');
-                  setNewPartnerCnpj('');
-                  setNewPartnerEmail('');
-                }
-              }}
-              className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"
-            >
-              <input required value={newPartnerName} onChange={(e) => setNewPartnerName(e.target.value)} placeholder="Nome fantasia do parceiro" className="px-3 py-2 rounded-xl border border-slate-300" />
-              <input required value={newPartnerLegal} onChange={(e) => setNewPartnerLegal(e.target.value)} placeholder="Razão social" className="px-3 py-2 rounded-xl border border-slate-300" />
-              <input required value={newPartnerCnpj} onChange={(e) => setNewPartnerCnpj(e.target.value)} placeholder="CNPJ (00.000.000/0001-00)" className="px-3 py-2 rounded-xl border border-slate-300" />
-              <input required type="email" value={newPartnerEmail} onChange={(e) => setNewPartnerEmail(e.target.value)} placeholder="E-mail comercial" className="px-3 py-2 rounded-xl border border-slate-300" />
-              <select value={newPartnerType} onChange={(e) => setNewPartnerType(e.target.value as 'insurer' | 'consortium_admin' | 'financial_partner')} className="px-3 py-2 rounded-xl border border-slate-300">
-                <option value="insurer">Seguradora (SUSEP)</option>
-                <option value="consortium_admin">Administradora Consórcio (BCB)</option>
-                <option value="financial_partner">Parceiro Financeiro (BCB)</option>
-              </select>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-[#155EEF] text-white font-semibold">
-                Cadastrar Parceiro
-              </button>
-            </form>
-          </div>
-
-          {/* Vendedores & Habilitação SUSEP + Indicações */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="protege-card p-6 space-y-3">
-              <h2 className="text-base font-extrabold text-[#0B1F3A]">Habilitação SUSEP de Vendedores e Corretores</h2>
-              {overview.sellers.map((s: AnyRow) => (
-                <div key={s.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-[#0B1F3A]">{s.display_name}</span>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${s.susep_verified ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                      {s.susep_verified ? 'SUSEP Verificado' : 'Não Habilitado Seguros'}
-                    </span>
-                  </div>
-                  <p className="text-slate-600">Código: {s.susep_code || 'Nenhum'} • Segmentos: {(s.susep_segments || []).join(', ') || 'Nenhum'}</p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      runAdminAction(
-                        {
-                          action: 'update_seller_susep',
-                          sellerId: s.id,
-                          susepCode: s.susep_verified ? null : `SUSEP-2026-${Math.floor(10000 + Math.random() * 89999)}`,
-                          susepVerified: !s.susep_verified,
-                          susepSegments: s.susep_verified ? [] : ['auto', 'residencial', 'vida'],
-                          susepValidUntil: s.susep_verified ? null : '2028-12-31',
-                        },
-                        'Status de habilitação SUSEP atualizado e auditado'
-                      )
-                    }
-                    className="text-[11px] font-semibold text-[#155EEF] hover:underline"
-                  >
-                    {s.susep_verified ? 'Revogar habilitação SUSEP' : 'Ativar habilitação SUSEP verificada'}
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <div className="protege-card p-6 space-y-3">
-              <h2 className="text-base font-extrabold text-[#0B1F3A]">Validação Jurídica de Indicações</h2>
-              {overview.referrals.map((rf: AnyRow) => (
-                <div key={rf.id} className="p-3 rounded-xl border border-slate-200 text-xs space-y-1.5">
-                  <p className="font-bold text-[#0B1F3A]">{rf.referrer_name} → {rf.referred_name || rf.referred_email}</p>
-                  <p className="text-slate-600">Status jurídico: <strong>{rf.legal_validation_status}</strong></p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        runAdminAction(
-                          {
-                            action: 'validate_referral',
-                            referralId: rf.id,
-                            legalValidationStatus: 'approved',
-                            legalValidationNotes: 'Validado juridicamente para benefício institucional não vinculado à corretagem.',
-                            rewardAmountReais: 100,
-                          },
-                          'Indicação validada'
-                        )
-                      }
-                      className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-semibold"
-                    >
-                      Aprovar Benefício
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        runAdminAction(
-                          {
-                            action: 'validate_referral',
-                            referralId: rf.id,
-                            legalValidationStatus: 'ineligible_regulated_product',
-                            legalValidationNotes: 'Inelegível: vedada divisão de corretagem em produto regulado SUSEP.',
-                            rewardAmountReais: 0,
-                          },
-                          'Indicação marcada como inelegível'
-                        )
-                      }
-                      className="px-2.5 py-1 rounded bg-rose-100 text-rose-800 font-semibold"
-                    >
-                      Marcar Inelegível
-                    </button>
-                  </div>
-                </div>
-              ))}
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ==================== ABA 5: INTEGRAÇÕES & WEBHOOKS ==================== */}
+      {/* ==================== ABA 5: CENTRAL DE INTEGRAÇÕES & FILA ==================== */}
       {tab === 'integracoes' && overview && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 space-y-4">
-            <div className="protege-card p-6 space-y-3">
-              <h2 className="text-base font-extrabold text-[#0B1F3A]">Conectores de Parceiros e WhatsApp Business</h2>
-              <p className="text-xs text-slate-600">
-                Credenciais são criptografadas em repouso com <strong>AES-256-GCM</strong> no servidor e nunca retornam ao navegador. Sem API ativa, o motor opera honestamente em modo manual assistido.
-              </p>
-              {overview.integrations.map((integ: AnyRow) => (
-                <div key={integ.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 text-xs space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-bold text-[#0B1F3A]">{integ.name}</p>
-                      <p className="text-slate-500 font-mono text-[11px]">{integ.endpoint_url || 'manual_assisted'} • Webhook: {integ.webhook_path}</p>
-                    </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${integ.availability_status === 'healthy' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                      {integ.availability_status}
-                    </span>
-                  </div>
-                  <p className="text-slate-600">{integ.technical_notes}</p>
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-slate-500">
-                      Credenciais no servidor: <strong>{integ.has_credentials ? 'Criptografadas (AES-256-GCM)' : 'Não configuradas'}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => runAdminAction({ action: 'test_integration', integrationId: integ.id }, 'Verificação executada')}
-                      className="px-3 py-1.5 rounded-lg bg-[#0B1F3A] text-white font-semibold hover:bg-[#155EEF]"
-                    >
-                      Verificar Disponibilidade
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="protege-card p-6 space-y-2">
-              <h3 className="text-sm font-extrabold text-[#0B1F3A] flex items-center gap-1.5">
-                <Activity className="w-4 h-4 text-[#0D9488]" /> Histórico de Requisições e Logs Sanitizados
-              </h3>
-              <div className="space-y-1.5 max-h-60 overflow-y-auto text-[11px]">
-                {overview.integrationLogs.map((log: AnyRow) => (
-                  <div key={log.id} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex justify-between gap-2">
-                    <div>
-                      <span className="font-bold text-[#0B1F3A]">[{log.direction}]</span> {log.integration_name} — HTTP {log.response_status} ({log.latency_ms}ms)
-                    </div>
-                    <span className="text-slate-400">{formatDateTimeBR(log.created_at)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const ok = await runAdminAction(
-                {
-                  action: 'configure_integration',
-                  partnerId: intPartnerId || null,
-                  name: intName,
-                  providerSlug: intSlug,
-                  modality: intModality,
-                  endpointUrl: intEndpoint || null,
-                  authType: intAuthType,
-                  credentialsSecret: intSecret || null,
-                  isActive: false,
-                },
-                'Conector salvo com credenciais criptografadas em servidor'
-              );
-              if (ok) {
-                setIntName('');
-                setIntSlug('');
-                setIntEndpoint('');
-                setIntSecret('');
-              }
-            }}
-            className="lg:col-span-5 protege-card p-6 space-y-3 h-fit text-xs"
-          >
-            <h3 className="text-sm font-extrabold text-[#0B1F3A]">Cadastrar Novo Conector de Fornecedor</h3>
-            <input required value={intName} onChange={(e) => setIntName(e.target.value)} placeholder="Nome do conector (ex.: Seguradora X API Auto)" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-            <input required value={intSlug} onChange={(e) => setIntSlug(e.target.value)} placeholder="Slug único (ex.: seguradora-x-auto)" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-            <select value={intPartnerId} onChange={(e) => setIntPartnerId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300">
-              <option value="">Sem parceiro específico (Global / WhatsApp)</option>
-              {overview.partners.map((p: AnyRow) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-            <select value={intModality} onChange={(e) => setIntModality(e.target.value as 'api_automated' | 'partner_redirect' | 'whatsapp_business')} className="w-full px-3 py-2 rounded-xl border border-slate-300">
-              <option value="api_automated">API Automatizada</option>
-              <option value="partner_redirect">Redirecionamento Autorizado</option>
-              <option value="whatsapp_business">WhatsApp Business API</option>
-            </select>
-            <input value={intEndpoint} onChange={(e) => setIntEndpoint(e.target.value)} placeholder="Endpoint HTTPS oficial do parceiro" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-            <select value={intAuthType} onChange={(e) => setIntAuthType(e.target.value as 'bearer' | 'api_key' | 'none')} className="w-full px-3 py-2 rounded-xl border border-slate-300">
-              <option value="bearer">Bearer Token</option>
-              <option value="api_key">API Key Header</option>
-              <option value="none">Sem autenticação</option>
-            </select>
-            <input type="password" value={intSecret} onChange={(e) => setIntSecret(e.target.value)} placeholder="Token / API Key (criptografado AES-256-GCM no servidor)" className="w-full px-3 py-2 rounded-xl border border-slate-300" />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#155EEF] text-white font-semibold hover:bg-[#0E4BC7]">
-              Salvar Conector com Segurança
-            </button>
-          </form>
-        </div>
+        <AdminIntegrationsTab
+          partners={overview.partners || []}
+          onNotify={(type, text) => {
+            setToast({ type, text });
+            if (type === 'ok') loadAll();
+          }}
+        />
       )}
 
-      {/* ==================== ABA 6: SEGURANÇA, SUSEP 2026 & AUDITORIA ==================== */}
+      {/* ==================== ABA 6: RBAC 9 PERFIS, FAQ, CONTATO, SUSEP 2026 & AUDITORIA ==================== */}
       {tab === 'compliance' && overview && (
-        <div className="space-y-6">
-          <div className="protege-card p-6 space-y-4">
-            <h2 className="text-base font-extrabold text-[#0B1F3A] flex items-center gap-2">
-              <Scale className="w-5 h-5 text-[#0D9488]" /> Radar Regulatório SUSEP 2026, Banco Central e LGPD
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-              {[
-                {
-                  norm: 'Resolução CNSP nº 493/2026',
-                  date: 'Vigência: Janeiro/2027',
-                  desc: 'Consolida marco regulatório de corretores de seguros com habilitação por segmento e registro obrigatório de responsáveis. Gate técnico ativo em /api/proposals e /api/proposals/[id]/accept.',
-                },
-                {
-                  norm: 'Resoluções SUSEP nº 111/2026 e 112/2026',
-                  date: 'Publicadas: Dezembro/2026',
-                  desc: 'Atualizam regras de habilitação, entidades autorreguladoras e ampliam exigências de auditoria operacional. Trilha imutável ativa em audit_logs.',
-                },
-                {
-                  norm: 'Lei nº 15.040/2024 + CNSP nº 496/2026',
-                  date: 'Em vigor (Dez/2025 e Ago/2026)',
-                  desc: 'Novo Marco Legal dos Seguros — transparência obrigatória de coberturas, franquias, exclusões relevantes e prazos no Comparador.',
-                },
-                {
-                  norm: 'Resolução SUSEP nº 40/2026 (PLD/FTP)',
-                  date: 'Em vigor (Set/2026)',
-                  desc: 'Deveres de identificação de proponentes (CPF/CNPJ), rastreabilidade de operações e guarda de registros comerciais.',
-                },
-                {
-                  norm: 'Lei 11.795/2008 + Res. BCB nº 285/2023',
-                  date: 'Em vigor',
-                  desc: 'Regulação de consórcios: custos discriminados, sorteio antes de lance, vedação absoluta de garantia de contemplação imediata.',
-                },
-                {
-                  norm: 'LGPD (Lei nº 13.709/2018)',
-                  date: 'Em vigor',
-                  desc: 'Consentimento granular em consent_records, isolamento PostgreSQL RLS, portabilidade JSON e exclusão no Painel do Cliente.',
-                },
-              ].map((item) => (
-                <div key={item.norm} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <span className="inline-block px-2 py-0.5 rounded bg-[#0B1F3A] text-white text-[10px] font-bold">
-                    {item.date}
-                  </span>
-                  <p className="font-bold text-[#0B1F3A]">{item.norm}</p>
-                  <p className="text-slate-600 leading-relaxed">{item.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-7 protege-card p-6 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Trilha de Auditoria Imutável (audit_logs)</h3>
-              <div className="space-y-1.5 max-h-80 overflow-y-auto text-[11px]">
-                {overview.auditLogs.map((a: AnyRow) => (
-                  <div key={a.id} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex justify-between gap-2">
-                    <div>
-                      <span className={`font-bold ${String(a.action).startsWith('compliance.') ? 'text-rose-700' : 'text-[#0B1F3A]'}`}>
-                        {a.action}
-                      </span>{' '}
-                      • {a.entity_type} • por {a.actor_name || a.actor_role || 'sistema'}
-                    </div>
-                    <span className="text-slate-400 shrink-0">{formatDateTimeBR(a.created_at)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 protege-card p-6 space-y-3">
-              <h3 className="text-sm font-extrabold text-[#0B1F3A]">Registro de Consentimentos LGPD</h3>
-              <div className="space-y-1.5 max-h-80 overflow-y-auto text-[11px]">
-                {overview.consents.map((c: AnyRow) => (
-                  <div key={c.id} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex justify-between gap-2">
-                    <div>
-                      <p className="font-bold text-[#0B1F3A]">{c.consent_type} (v{c.policy_version})</p>
-                      <p className="text-slate-500">{c.profile_name || 'Visitante'} • IP {c.ip_address || '—'}</p>
-                    </div>
-                    <span className={`font-bold ${c.granted ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {c.granted ? 'SIM' : 'NÃO'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+        <AdminGovernanceTab
+          partners={overview.partners || []}
+          sellers={overview.sellers || []}
+          auditLogs={overview.auditLogs || []}
+          consents={overview.consents || []}
+          onNotify={(type, text) => setToast({ type, text })}
+          onRefreshMain={loadAll}
+        />
       )}
     </div>
   );

@@ -7,9 +7,12 @@ import {
   verifyPassword,
 } from '@/lib/crypto';
 import { formatBRL, formatDateBR, simulateConsortium } from '@/lib/format';
+import { assertSafeOutboundUrl } from '@/lib/integrations/adapters/adapters';
+import { generateReportCsv, generateReportPdf } from '@/lib/pdf-export';
+import { buildPartnershipInviteEmail } from '@/lib/mailer';
 import crypto from 'node:crypto';
 
-describe('PROTEGE+ — Testes Unitários de Segurança, Criptografia e Simulador', () => {
+describe('PROTEGE+ — Testes Unitários de Segurança, Criptografia, SSRF, PDF/CSV e Simulador', () => {
   it('hashPassword e verifyPassword usam scrypt com salt único e comparação segura', () => {
     const h1 = hashPassword('Protege@2026');
     const h2 = hashPassword('Protege@2026');
@@ -35,6 +38,56 @@ describe('PROTEGE+ — Testes Unitários de Segurança, Criptografia e Simulador
     const sig = 'sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex');
     expect(verifyHmacSignature(body, sig, secret)).toBe(true);
     expect(verifyHmacSignature(body, 'sha256=invalido', secret)).toBe(false);
+  });
+
+  it('assertSafeOutboundUrl bloqueia SSRF (loopback, metadata, HTTP) e libera HTTPS externo', () => {
+    delete process.env.ALLOW_LOCAL_INTEGRATION_TEST;
+    expect(assertSafeOutboundUrl('http://127.0.0.1:8080/quote').safe).toBe(false);
+    expect(assertSafeOutboundUrl('https://169.254.169.254/latest/meta-data').safe).toBe(false);
+    expect(assertSafeOutboundUrl('https://10.0.0.1/internal').safe).toBe(false);
+    expect(assertSafeOutboundUrl('http://api.seguradora.com.br/quote').safe).toBe(false);
+    expect(assertSafeOutboundUrl('https://api.seguradora.com.br/v1/quote').safe).toBe(true);
+  });
+
+  it('generateReportPdf produz PDF 1.4 válido e generateReportCsv gera CSV com BOM UTF-8', () => {
+    const pdf = generateReportPdf({
+      title: 'Relatório de Comissões — Homologação',
+      subtitle: 'Escopo Real',
+      generatedAt: '31/12/2026 18:00',
+      columns: [
+        { key: 'contrato', label: 'Contrato' },
+        { key: 'valor', label: 'Valor' },
+      ],
+      rows: [{ contrato: 'CTR-SEG-2026-0001', valor: 'R$ 3.420,00' }],
+    });
+    const text = pdf.toString('latin1');
+    expect(text.startsWith('%PDF-1.4')).toBe(true);
+    expect(text).toContain('xref');
+    expect(text).toContain('%%EOF');
+    expect(text).toContain('CTR-SEG-2026-0001');
+
+    const csv = generateReportCsv(
+      [
+        { key: 'contrato', label: 'Contrato' },
+        { key: 'nota', label: 'Observação' },
+      ],
+      [{ contrato: 'CTR-1', nota: 'Comissão; "Aprovada"' }]
+    );
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('Contrato;Observação');
+    expect(csv).toContain('"Comissão; ""Aprovada"""');
+  });
+
+  it('buildPartnershipInviteEmail monta convite institucional com link /seja-parceiro', () => {
+    const tpl = buildPartnershipInviteEmail({
+      partnerName: 'Seguradora Horizonte',
+      contactName: 'Carlos',
+      customNote: 'Reunião sugerida terça às 10h.',
+      appUrl: 'https://protege-plus-seven.vercel.app',
+    });
+    expect(tpl.subject).toContain('Seguradora Horizonte');
+    expect(tpl.text).toContain('https://protege-plus-seven.vercel.app/seja-parceiro');
+    expect(tpl.html).toContain('Reunião sugerida terça às 10h.');
   });
 
   it('simulateConsortium discrimina custos e identifica resultado como estimativa educativa BCB', () => {

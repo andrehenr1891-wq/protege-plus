@@ -54,6 +54,17 @@ interface QuoteResult {
     mode: 'manual_assisted' | 'api_automated' | 'partner_redirect';
     redirectUrl?: string | null;
     message: string;
+    executedCount?: number;
+    automatedProposalsCount?: number;
+    providers?: Array<{
+      partnerId: string;
+      partnerName: string;
+      mode: 'api_automated' | 'partner_redirect' | 'manual_assisted';
+      status: string;
+      proposalsCreated: number;
+      latencyMs?: number;
+      message: string;
+    }>;
   };
 }
 
@@ -194,6 +205,21 @@ export function QuoteWizard({
             <p className="text-xs text-amber-800">
               Detectamos uma oportunidade ativa recente para este e-mail/categoria e vinculamos a solicitação ao mesmo atendimento (prevenção de duplicidade).
             </p>
+          )}
+          {result.dispatch.providers && result.dispatch.providers.length > 0 && (
+            <div className="pt-2 border-t border-slate-200 space-y-1.5">
+              <p className="text-xs font-bold text-[#0B1F3A]">
+                Roteamento Multi-Provedor ({result.dispatch.providers.length} fornecedor(es) consultado(s)):
+              </p>
+              {result.dispatch.providers.map((pr, idx) => (
+                <div key={`${pr.partnerId}-${idx}`} className="text-xs flex flex-wrap justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-slate-200">
+                  <span>
+                    <strong>{pr.partnerName}</strong> ({QUOTING_MODALITIES[pr.mode]?.short || pr.mode}): {pr.message}
+                  </span>
+                  {pr.latencyMs ? <span className="text-slate-400 tabular-nums">{pr.latencyMs}ms</span> : null}
+                </div>
+              ))}
+            </div>
           )}
         </div>
 

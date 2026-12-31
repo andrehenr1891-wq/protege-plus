@@ -5,6 +5,7 @@ import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } f
 import { hashPassword } from '@/lib/crypto';
 import { createSession, extractRequestMeta, recordAuditLog, recordConsent } from '@/lib/auth';
 import { sendConsentAwareNotification } from '@/lib/integrations/connector';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 const registerSchema = z.object({
   fullName: z.string().min(3, 'Informe seu nome completo').max(140),
@@ -26,6 +27,16 @@ export async function POST(request: Request) {
   }
   const startedAt = performance.now();
   try {
+    const meta = extractRequestMeta(request);
+    const rl = await checkRateLimit({
+      key: `register:ip:${meta.ipAddress || 'unknown'}`,
+      limit: 15,
+      windowSeconds: 300,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json({ error: 'Limite de cadastros atingido temporariamente. Aguarde alguns minutos.' }, { status: 429 });
+    }
+
     const body = await request.json();
     const parsed = registerSchema.safeParse(body);
     if (!parsed.success) {
@@ -37,7 +48,6 @@ export async function POST(request: Request) {
     }
 
     const d = parsed.data;
-    const meta = extractRequestMeta(request);
     const passwordHash = hashPassword(d.password);
     const ownRefCode = `${d.fullName
       .replace(/[^A-Za-z]/g, '')

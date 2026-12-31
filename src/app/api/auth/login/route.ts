@@ -4,6 +4,7 @@ import { metric } from '@vercel/functions';
 import { databaseUnavailablePayload, isDatabaseConfigured, withSystemContext } from '@/lib/db';
 import { verifyPassword } from '@/lib/crypto';
 import { createSession, extractRequestMeta, recordAuditLog } from '@/lib/auth';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 const loginSchema = z.object({
   email: z.string().email('E-mail inválido').transform((v) => v.toLowerCase().trim()),
@@ -16,6 +17,19 @@ export async function POST(request: Request) {
   }
   const startedAt = performance.now();
   try {
+    const meta = extractRequestMeta(request);
+    const rl = await checkRateLimit({
+      key: `login:ip:${meta.ipAddress || 'unknown'}`,
+      limit: 30,
+      windowSeconds: 300,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Muitas tentativas de acesso. Aguarde alguns minutos e tente novamente.' },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
@@ -23,7 +37,6 @@ export async function POST(request: Request) {
     }
 
     const { email, password } = parsed.data;
-    const meta = extractRequestMeta(request);
 
     const user = await withSystemContext(async (client) => {
       const { rows } = await client.query<{
@@ -73,6 +86,9 @@ export async function POST(request: Request) {
     const redirectMap: Record<string, string> = {
       super_admin: '/admin',
       admin: '/admin',
+      commercial_manager: '/admin',
+      finance: '/admin?tab=comissoes',
+      support: '/admin?tab=compliance',
       broker_susep: '/vendedor',
       seller: '/vendedor',
       partner_admin: '/parceiro',

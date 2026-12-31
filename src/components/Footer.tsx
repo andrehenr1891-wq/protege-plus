@@ -26,9 +26,10 @@ export function Footer() {
               Produtos e Ferramentas
             </h3>
             <ul className="space-y-2 text-sm">
-              <li><Link href="/produtos?segment=seguros" className="hover:text-white transition-colors">Seguros (Auto, Lar, Vida, Empresas)</Link></li>
-              <li><Link href="/produtos?segment=consorcios" className="hover:text-white transition-colors">Consórcios (Imóveis, Autos, Pesados)</Link></li>
-              <li><Link href="/produtos?segment=solucoes_financeiras" className="hover:text-white transition-colors">Financiamentos, Crédito e Assistências</Link></li>
+              <li><Link href="/seguros" className="hover:text-white transition-colors">Seguros (Auto, Lar, Vida, Empresas)</Link></li>
+              <li><Link href="/consorcios" className="hover:text-white transition-colors">Consórcios (Imóveis, Autos, Pesados)</Link></li>
+              <li><Link href="/solucoes-financeiras" className="hover:text-white transition-colors">Financiamentos, Crédito e Assistências</Link></li>
+              <li><Link href="/produtos" className="hover:text-white transition-colors">Catálogo Completo de Categorias</Link></li>
               <li><Link href="/comparador" className="hover:text-white transition-colors">Comparador de Seguros</Link></li>
               <li><Link href="/consorcios/simulador" className="hover:text-white transition-colors">Simulador de Consórcios</Link></li>
             </ul>
@@ -43,18 +44,21 @@ export function Footer() {
               <li><Link href="/parceiro" className="hover:text-white transition-colors">Portal de Parceiros</Link></li>
               <li><Link href="/vendedor" className="hover:text-white transition-colors">Painel de Corretores e Consultores</Link></li>
               <li><Link href="/admin" className="hover:text-white transition-colors">Painel Administrativo e CRM</Link></li>
+              <li><Link href="/seja-parceiro" className="hover:text-white transition-colors">Seja Parceiro (Seguradoras/Adm.)</Link></li>
               <li><Link href="/educacao" className="hover:text-white transition-colors">Central de Educação Financeira</Link></li>
             </ul>
           </div>
 
           <div>
             <h3 className="text-sm font-semibold text-white uppercase tracking-wider mb-3">
-              Governança e Privacidade
+              Governança, FAQ e Contato
             </h3>
             <ul className="space-y-2 text-sm">
+              <li><Link href="/faq" className="hover:text-white transition-colors">Perguntas Frequentes (FAQ)</Link></li>
+              <li><Link href="/contato" className="hover:text-white transition-colors">Área de Contato e Atendimento</Link></li>
               <li><Link href="/privacidade" className="hover:text-white transition-colors">Política de Privacidade (LGPD)</Link></li>
               <li><Link href="/termos" className="hover:text-white transition-colors">Termos de Uso e Aviso Regulatório</Link></li>
-              <li><Link href="/parceiros-autorizados" className="hover:text-white transition-colors">Parceiros, Seguradoras e Administradoras</Link></li>
+              <li><Link href="/parceiros-autorizados" className="hover:text-white transition-colors">Parceiros Autorizados</Link></li>
               <li><Link href="/entrar" className="hover:text-white transition-colors">Acesso Seguro / Recuperação de Senha</Link></li>
             </ul>
           </div>
