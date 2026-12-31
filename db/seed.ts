@@ -42,6 +42,8 @@ async function main() {
 
   try {
     await client.query('BEGIN');
+    // Necessário em PostgreSQL gerenciado (Neon/Supabase) sem BYPASSRLS devido ao FORCE ROW LEVEL SECURITY
+    await client.query(`SELECT set_config('app.role', 'system', true)`);
 
     // 1. Organização principal
     const orgId = '11111111-1111-4111-8111-111111111111';
