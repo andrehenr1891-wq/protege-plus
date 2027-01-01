@@ -191,3 +191,107 @@ export function generateReportCsv(
   // BOM UTF-8 para abrir com acentuação perfeita no Excel PT-BR
   return '\uFEFF' + [header, ...lines].join('\r\n');
 }
+
+export function generateContractDocumentPdf(options: {
+  title: string;
+  contractCode: string;
+  versionNumber: number;
+  documentSha256: string;
+  generatedAt: string;
+  paragraphs: string[];
+  acceptanceSummary?: string | null;
+}): Buffer {
+  const pageWidth = 595;
+  const pageHeight = 842;
+  const marginX = 40;
+  const maxCharsPerLine = 94;
+
+  const wrappedLines: Array<{ text: string; bold?: boolean }> = [];
+  for (const para of options.paragraphs) {
+    const isHeading = para.startsWith('CLÁUSULA ') || para.startsWith('TÍTULO:') || para.startsWith('AVISO ');
+    const words = para.replace(/\s+/g, ' ').trim().split(' ');
+    let current = '';
+    for (const w of words) {
+      const candidate = current ? `${current} ${w}` : w;
+      if (candidate.length > maxCharsPerLine && current) {
+        wrappedLines.push({ text: current, bold: isHeading && wrappedLines.length === 0 });
+        current = w;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) wrappedLines.push({ text: current, bold: isHeading && current.startsWith('TÍTULO:') });
+    wrappedLines.push({ text: '' });
+  }
+
+  if (options.acceptanceSummary) {
+    wrappedLines.push({ text: '--- EVIDENCIA DE ACEITE ELETRONICO ---', bold: true });
+    const parts = options.acceptanceSummary.split('\n');
+    for (const p of parts) wrappedLines.push({ text: p });
+  }
+
+  const linesPerPage = 52;
+  const pages: Array<Array<{ text: string; bold?: boolean }>> = [];
+  for (let i = 0; i < Math.max(1, wrappedLines.length); i += linesPerPage) {
+    pages.push(wrappedLines.slice(i, i + linesPerPage));
+  }
+
+  const pageStreams = pages.map((pageLines, idx) => {
+    const ops: string[] = [];
+    ops.push('0.043 0.122 0.227 rg');
+    ops.push(`0 ${pageHeight - 76} ${pageWidth} 76 re f`);
+    ops.push('1 1 1 rg');
+    ops.push(`BT /F2 13 Tf ${marginX} 806 Td (${escapePdfWinAnsi(truncateText(`PROTEGE+ - ${options.contractCode} (v${options.versionNumber})`, 76))}) Tj ET`);
+    ops.push('0.078 0.722 0.651 rg');
+    ops.push(`BT /F2 9.5 Tf ${marginX} 788 Td (${escapePdfWinAnsi(truncateText(options.title, 86))}) Tj ET`);
+    ops.push('0.82 0.87 0.93 rg');
+    ops.push(`BT /F1 7.8 Tf ${marginX} 773 Td (${escapePdfWinAnsi(`SHA-256: ${options.documentSha256.slice(0, 48)}... | Emitido em ${options.generatedAt}`)}) Tj ET`);
+
+    let y = pageHeight - 98;
+    for (const line of pageLines) {
+      if (line.text) {
+        const font = line.bold ? '/F2' : '/F1';
+        ops.push('0.10 0.14 0.22 rg');
+        ops.push(`BT ${font} 8.4 Tf ${marginX} ${y} Td (${escapePdfWinAnsi(truncateText(line.text, 98))}) Tj ET`);
+      }
+      y -= 12.6;
+    }
+
+    ops.push('0.85 0.88 0.92 RG 0.5 w');
+    ops.push(`${marginX} 42 m ${pageWidth - marginX} 42 l S`);
+    ops.push('0.40 0.46 0.54 rg');
+    ops.push(`BT /F1 7.2 Tf ${marginX} 28 Td (${escapePdfWinAnsi(`Hash integral SHA-256: ${options.documentSha256}`)}) Tj ET`);
+    ops.push(`BT /F2 7.5 Tf ${pageWidth - 96} 28 Td (Pagina ${idx + 1}/${pages.length}) Tj ET`);
+    return ops.join('\n');
+  });
+
+  const objects: string[] = [];
+  const pageObjNums = pageStreams.map((_, i) => 5 + i * 2);
+  objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj');
+  objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageObjNums.map((n) => `${n} 0 R`).join(' ')}] /Count ${pageObjNums.length} >>\nendobj`);
+  objects.push('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj');
+  objects.push('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj');
+
+  pageStreams.forEach((stream, i) => {
+    const pageNum = 5 + i * 2;
+    const contentNum = 6 + i * 2;
+    const streamBytes = Buffer.byteLength(stream, 'latin1');
+    objects.push(`${pageNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentNum} 0 R >>\nendobj`);
+    objects.push(`${contentNum} 0 obj\n<< /Length ${streamBytes} >>\nstream\n${stream}\nendstream\nendobj`);
+  });
+
+  let pdf = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, 'latin1'));
+    pdf += `${obj}\n`;
+  }
+  const xrefOffset = Buffer.byteLength(pdf, 'latin1');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
+

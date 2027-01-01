@@ -10,6 +10,7 @@ import {
   toRlsContext,
 } from '@/lib/auth';
 import { sendConsentAwareNotification } from '@/lib/integrations/connector';
+import { calculateRemunerationForOperation } from '@/lib/revenue/engine';
 
 const confirmSchema = z.object({
   decision: z.enum(['confirm', 'reject']).default('confirm'),
@@ -177,6 +178,72 @@ export async function POST(
         });
       }
 
+      // Acionar Revenue Engine automaticamente de forma idempotente após confirmação verificável do parceiro
+      let revenueOutcome: { calculated: boolean; status?: string; calculationId?: string; message?: string } = {
+        calculated: false,
+      };
+      try {
+        const extraRes = await client.query<{
+          product_id: string;
+          product_category_id: string | null;
+          seller_id: string | null;
+          total_value_cents: string;
+          expected_commission_cents: string | null;
+          source_channel: string | null;
+        }>(
+          `SELECT ct.product_id, pr.category_id AS product_category_id, ct.seller_id, ct.total_value_cents,
+                  cm.contracted_amount_cents AS expected_commission_cents,
+                  l.source_channel
+           FROM public.contracts ct
+           JOIN public.products pr ON pr.id = ct.product_id
+           LEFT JOIN public.commissions cm ON cm.contract_id = ct.id
+           LEFT JOIN public.proposals p ON p.id = ct.proposal_id
+           LEFT JOIN public.quote_requests qr ON qr.id = p.quote_request_id
+           LEFT JOIN public.leads l ON l.id = qr.lead_id
+           WHERE ct.id = $1 LIMIT 1`,
+          [ctr.id]
+        );
+        const ex = extraRes.rows[0];
+        if (ex) {
+          const opType =
+            ctr.segment === 'consorcios'
+              ? 'consorcio'
+              : ctr.segment === 'solucoes_financeiras'
+                ? 'financiamento'
+                : 'seguro_novo';
+          const calc = await calculateRemunerationForOperation(client, {
+            organizationId: ctr.organization_id,
+            operationKey: `contract:${ctr.id}:confirmed`,
+            contractId: ctr.id,
+            proposalId: ctr.proposal_id,
+            partnerId: ctr.partner_id,
+            sellerId: ex.seller_id,
+            productId: ex.product_id,
+            productCategoryId: ex.product_category_id,
+            operationType: opType,
+            acquisitionChannel: ex.source_channel || 'organico',
+            saleTotalCents: Number(ex.total_value_cents || 0),
+            premiumCents: ctr.segment === 'seguros' ? Number(ex.total_value_cents || 0) : 0,
+            consortiumCreditCents: ctr.segment === 'consorcios' ? Number(ex.total_value_cents || 0) : 0,
+            distributorRemunerationCents: Number(ex.expected_commission_cents || 0),
+            requireActiveContract: false,
+            initialStatus: 'calculada',
+            actorProfileId: session.userId,
+            actorRole: session.role,
+            ipAddress: meta.ipAddress,
+            isDemo: ctr.is_demo,
+          });
+          revenueOutcome = {
+            calculated: Boolean(calc.ok),
+            status: calc.status,
+            calculationId: calc.calculationId,
+            message: calc.message,
+          };
+        }
+      } catch (revErr) {
+        console.error('[Revenue Engine hook on contract confirm]', revErr);
+      }
+
       await recordAuditLog(client, {
         actorProfileId: session.userId,
         actorRole: session.role,
@@ -190,11 +257,17 @@ export async function POST(
           policyNumber: d.policyNumber ?? null,
           groupCode: d.groupCode ?? null,
           quotaNumber: d.quotaNumber ?? null,
+          revenueEngine: revenueOutcome,
         },
         ipAddress: meta.ipAddress,
       });
 
-      return { ok: true, status: 'active', partnerConfirmationStatus: 'confirmed_by_partner' };
+      return {
+        ok: true,
+        status: 'active',
+        partnerConfirmationStatus: 'confirmed_by_partner',
+        revenueEngine: revenueOutcome,
+      };
     });
 
     if ('error' in outcome) {

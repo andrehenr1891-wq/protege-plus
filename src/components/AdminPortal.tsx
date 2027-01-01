@@ -37,13 +37,16 @@ import { AdminPartnershipsTab } from '@/components/AdminPartnershipsTab';
 import { AdminIntegrationsTab } from '@/components/AdminIntegrationsTab';
 import { AdminGovernanceTab } from '@/components/AdminGovernanceTab';
 import { AdminReportsSection } from '@/components/AdminReportsSection';
+import { RemunerationHub } from '@/components/remuneration/RemunerationHub';
 
-type AdminTab = 'dashboard' | 'crm' | 'parcerias' | 'comissoes' | 'integracoes' | 'compliance';
+type AdminTab = 'dashboard' | 'crm' | 'parcerias' | 'comissoes' | 'remuneracao' | 'planos_saas' | 'integracoes' | 'compliance';
 const VALID_ADMIN_TABS: ReadonlySet<string> = new Set([
   'dashboard',
   'crm',
   'parcerias',
   'comissoes',
+  'remuneracao',
+  'planos_saas',
   'integracoes',
   'compliance',
 ]);
@@ -499,6 +502,8 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
           { key: 'crm', label: `CRM & Clientes (${crmData?.leads?.length ?? 0})`, icon: Kanban },
           { key: 'parcerias', label: `Central de Parcerias (${overview?.partners?.length ?? 0})`, icon: Building2 },
           { key: 'comissoes', label: 'Vendas, Comissões & Conciliação', icon: DollarSign },
+          { key: 'remuneracao', label: 'Remuneração & Monetização (19)', icon: Calculator },
+          { key: 'planos_saas', label: 'Planos & Assinaturas (SaaS)', icon: ShieldCheck },
           { key: 'integracoes', label: 'Central de Integrações & Fila', icon: Plug },
           { key: 'compliance', label: 'RBAC, FAQ & SUSEP 2026', icon: ShieldCheck },
         ].map((t) => (
@@ -1026,6 +1031,24 @@ export function AdminPortal({ initialTab }: { initialTab?: string } = {}) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ==================== ABA REMUNERAÇÃO E MONETIZAÇÃO (19 SUBMENUS) ==================== */}
+      {tab === 'remuneracao' && (
+        <RemunerationHub
+          key="remuneracao-hub"
+          initialSubmenu="visao_geral"
+          onNotify={(type, text) => setToast({ type, text })}
+        />
+      )}
+
+      {/* ==================== ABA PLANOS E ASSINATURAS SAAS (PRIVADO) ==================== */}
+      {tab === 'planos_saas' && (
+        <RemunerationHub
+          key="planos-saas-hub"
+          initialSubmenu="planos_saas"
+          onNotify={(type, text) => setToast({ type, text })}
+        />
       )}
 
       {/* ==================== ABA 5: CENTRAL DE INTEGRAÇÕES & FILA ==================== */}

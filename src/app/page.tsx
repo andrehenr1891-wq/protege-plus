@@ -388,7 +388,7 @@ export default async function HomePage() {
             <ShieldCheck className="w-5 h-5 text-[#14B8A6]" />
             <h3 className="text-sm font-bold">Isolamento RLS em Banco</h3>
             <p className="text-xs text-slate-300">
-              Políticas nativas de Row-Level Security no PostgreSQL asseguram que nenhum parceiro veja oportunidades ou comissões de terceiros.
+              Políticas nativas de Row-Level Security no PostgreSQL asseguram que nenhum parceiro visualize oportunidades ou dados comerciais de terceiros.
             </p>
           </div>
         </div>

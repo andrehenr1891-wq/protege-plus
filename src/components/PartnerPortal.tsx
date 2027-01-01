@@ -16,6 +16,7 @@ import {
   FileDown,
 } from 'lucide-react';
 import { COMMISSION_STATUSES, formatBRL, formatDateBR, formatDateTimeBR } from '@/lib/format';
+import { ParticipantFinancialPanel } from '@/components/ParticipantFinancialPanel';
 
 interface PartnerData {
   partner: {
@@ -560,6 +561,17 @@ export function PartnerPortal() {
             </div>
           )}
         </form>
+      </div>
+
+      {/* Painel Financeiro Individual do Parceiro & Contratos de Adesão (Seção 7) */}
+      <div className="pt-4 border-t border-slate-200 space-y-3">
+        <h2 className="text-lg font-extrabold text-[#0B1F3A]">
+          Meu Painel Financeiro, Contratos de Adesão & Repasses (Isolado por RLS)
+        </h2>
+        <ParticipantFinancialPanel
+          roleTitle="Parceiro"
+          onNotify={(type, text) => setToast({ type, text })}
+        />
       </div>
     </div>
   );

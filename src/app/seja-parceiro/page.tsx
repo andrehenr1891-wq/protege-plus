@@ -75,7 +75,7 @@ export default function SejaParceiroPage() {
             <ol className="space-y-3 text-xs text-slate-700">
               {[
                 'Cadastro comercial e validação do CNPJ e registro SUSEP ou autorização Banco Central.',
-                'Reunião de alinhamento comercial e definição de produtos autorizados e regras de comissão.',
+                'Reunião de alinhamento e definição de produtos autorizados e condições contratuais em ambiente privado.',
                 'Assinatura do contrato comercial e upload documental na Central de Parcerias.',
                 'Configuração segura de credenciais (AES-256-GCM) e teste real de conectividade em homologação.',
                 'Ativação comercial no motor multi-provedor e liberação do Portal Isolado do Parceiro.',

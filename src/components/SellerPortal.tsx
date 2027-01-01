@@ -12,6 +12,7 @@ import {
   FilePlus2,
 } from 'lucide-react';
 import { COMMISSION_STATUSES, CRM_STAGES, formatBRL, formatDateBR } from '@/lib/format';
+import { ParticipantFinancialPanel } from '@/components/ParticipantFinancialPanel';
 
 interface SellerData {
   seller: {
@@ -333,6 +334,17 @@ export function SellerPortal() {
             ))
           )}
         </div>
+      </div>
+
+      {/* Painel Financeiro Individual do Corretor / Consultor & Contratos de Adesão (Seção 7) */}
+      <div className="pt-4 border-t border-slate-200 space-y-3">
+        <h2 className="text-lg font-extrabold text-[#0B1F3A]">
+          Meu Financeiro Individual, Condições Contratuais & Repasses
+        </h2>
+        <ParticipantFinancialPanel
+          roleTitle="Corretor / Consultor"
+          onNotify={(type, text) => setToast({ type, text })}
+        />
       </div>
     </div>
   );
